@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { playAudioKey, playAudioSequence, stopSpeaking, speakChinese } from '../utils/speech';
 import { alignSpokenToTarget, extractHanzi, pickBestAlternative } from '../utils/readingAlign';
+import { buildReadingMissedEntries } from '../utils/autoNotebook';
 
 // Tokenizes a Chinese sentence into clickable glossary terms + plain text segments
 function tokenizeSentence(text, glossaryKeys) {
@@ -92,6 +93,7 @@ export default function ReaderStage({
   showEnglish,
   savedWords,
   onToggleSaveWord,
+  onAutoSaveWords,
   bestReadScore,
   onUpdateBestReadScore,
   onNextStage,
@@ -413,6 +415,15 @@ export default function ReaderStage({
         onUpdateBestReadScore(totalScore);
       }
 
+      let autoSavedCount = 0;
+      if (track.missedChars.length > 0 && onAutoSaveWords) {
+        const missedEntries = buildReadingMissedEntries(lesson, track.missedChars, 'reading', 8);
+        if (missedEntries.length > 0) {
+          onAutoSaveWords(missedEntries);
+          autoSavedCount = missedEntries.length;
+        }
+      }
+
       setTimedRunning(false);
       setTimedMicStatus('idle');
       setTimedResult({
@@ -424,6 +435,7 @@ export default function ReaderStage({
         unreadCount: track.unreadCount,
         totalChars: track.total,
         missedChars: track.missedChars.slice(0, 18),
+        autoSavedCount,
         elapsed,
         cpm,
         ranOutOfTime: Boolean(ranOutOfTime),
@@ -432,7 +444,7 @@ export default function ReaderStage({
         title,
       });
     },
-    [computeTracking, onUpdateBestReadScore, stopTimedHardware]
+    [computeTracking, lesson, onAutoSaveWords, onUpdateBestReadScore, stopTimedHardware]
   );
 
   const startTimedChallenge = () => {
@@ -816,7 +828,12 @@ export default function ReaderStage({
                 {timedResult.missedChars.length > 0 && (
                   <div style={{ margin: '8px 0 12px' }}>
                     <div style={{ fontSize: 12.5, fontWeight: 700, color: '#b42318', marginBottom: 6 }}>
-                      标红的字（点一点听标准读音复习）：
+                      标红的字（点一点听标准读音复习）
+                      {timedResult.autoSavedCount > 0 && (
+                        <span style={{ marginLeft: 8, color: 'var(--brand-green)', fontWeight: 600 }}>
+                          · ✓ 已自动记入「我的生词本」({timedResult.autoSavedCount} 条)
+                        </span>
+                      )}
                     </div>
                     <div className="chip-row">
                       {timedResult.missedChars.map((ch) => (

@@ -1,15 +1,18 @@
 import { useState, useMemo } from 'react';
 import { CheckCircle2, RotateCcw, Sparkles, Volume2, ArrowRight, Trophy } from 'lucide-react';
 import { playAudioKey } from '../utils/speech';
+import { getCharPinyin } from '../utils/autoNotebook';
 
 export default function ChallengeStage({
   lesson,
   showEnglish,
   challengeStats,
   onUpdateChallengeStats,
+  onAutoSaveWords,
   onNextStage,
 }) {
   const [activeSubtab, setActiveSubtab] = useState('wordMeaning');
+  const lessonLabel = `第${lesson.lessonNumber}课《${lesson.title}》`;
 
   // --- Subtab 0: Word Meaning Quiz (词义猜猜猜) ---
   const wordMeanings = lesson.challenges.wordMeanings || [];
@@ -20,6 +23,17 @@ export default function ChallengeStage({
     setWordMeaningAnswers(next);
     if (optId === q.answer) {
       playAudioKey(q.audioKey, { fallbackText: q.word });
+    } else if (onAutoSaveWords) {
+      const correctOpt = (q.options || []).find((o) => o.id === q.answer);
+      onAutoSaveWords({
+        word: q.word,
+        pinyin: q.pinyin || getCharPinyin(q.word),
+        audioKey: q.audioKey || null,
+        zh: correctOpt ? correctOpt.text : q.feedbackZh || '',
+        en: q.feedbackEn || '',
+        source: 'game',
+        lessonLabel,
+      });
     }
     const allCorrect =
       wordMeanings.length > 0 && wordMeanings.every((item) => next[item.id] === item.answer);
@@ -68,6 +82,19 @@ export default function ChallengeStage({
       }
     } else {
       setWrongPair({ left: selectedLeft, right: rightItem.id });
+      const targetPair = lesson.challenges.collocations.find((c) => c.id === selectedLeft);
+      if (targetPair && onAutoSaveWords) {
+        const phrase = `${targetPair.left}${targetPair.right}`;
+        onAutoSaveWords({
+          word: phrase,
+          pinyin: getCharPinyin(phrase),
+          audioKey: targetPair.audioKey || null,
+          zh: `正确搭配：${targetPair.left} + ${targetPair.right}`,
+          en: '',
+          source: 'game',
+          lessonLabel,
+        });
+      }
       setTimeout(() => setWrongPair(null), 500);
     }
   };
@@ -87,6 +114,16 @@ export default function ChallengeStage({
     if (opt === q.answer) {
       playAudioKey(q.audioKey, {
         fallbackText: `${q.sentenceBefore}${opt}${q.sentenceAfter}`,
+      });
+    } else if (onAutoSaveWords) {
+      onAutoSaveWords({
+        word: q.answer,
+        pinyin: getCharPinyin(q.answer),
+        audioKey: q.audioKey || null,
+        zh: q.explanationZh || `易混字：${q.sentenceBefore}【${q.answer}】${q.sentenceAfter}`,
+        en: q.explanationEn || '',
+        source: 'game',
+        lessonLabel,
       });
     }
     const allCorrect = lesson.challenges.lookAlikes.every(

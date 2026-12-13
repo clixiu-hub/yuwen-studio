@@ -222,15 +222,67 @@ export default function App() {
     [activeLessonId, updateLessonProgress]
   );
 
-  const handleToggleSaveWord = useCallback((entry) => {
+  const handleToggleSaveWord = useCallback(
+    (entry) => {
+      const lessonLabel = activeLesson
+        ? `第${activeLesson.lessonNumber}课《${activeLesson.title}》`
+        : entry.lessonLabel || '';
+      setSavedWords((prev) => {
+        const exists = prev.some((w) => w.word === entry.word);
+        return exists
+          ? prev.filter((w) => w.word !== entry.word)
+          : [{ ...entry, source: entry.source || 'manual', lessonLabel, addedAt: Date.now() }, ...prev];
+      });
+    },
+    [activeLesson]
+  );
+
+  const handleAutoSaveWords = useCallback((incoming) => {
+    const list = Array.isArray(incoming) ? incoming : [incoming];
+    const clean = list.filter((e) => e && e.word);
+    if (clean.length === 0) return;
+
     setSavedWords((prev) => {
-      const exists = prev.some((w) => w.word === entry.word);
-      return exists ? prev.filter((w) => w.word !== entry.word) : [entry, ...prev];
+      let next = [...prev];
+      for (const item of clean) {
+        const idx = next.findIndex((w) => w.word === item.word);
+        if (idx >= 0) {
+          const existing = next[idx];
+          const updated = {
+            ...existing,
+            pinyin: existing.pinyin || item.pinyin || '',
+            audioKey: existing.audioKey || item.audioKey || null,
+            zh: existing.zh || item.zh || '',
+            en: existing.en || item.en || '',
+            lessonLabel: existing.lessonLabel || item.lessonLabel || '',
+            source: existing.source && existing.source !== 'manual' ? existing.source : item.source || 'game',
+            missCount: (existing.missCount || 1) + 1,
+            lastMissedAt: Date.now(),
+          };
+          next.splice(idx, 1);
+          next = [updated, ...next];
+        } else {
+          next = [
+            {
+              ...item,
+              source: item.source || 'game',
+              missCount: 1,
+              addedAt: Date.now(),
+            },
+            ...next,
+          ];
+        }
+      }
+      return next;
     });
   }, []);
 
   const handleRemoveSavedWord = useCallback((word) => {
     setSavedWords((prev) => prev.filter((w) => w.word !== word));
+  }, []);
+
+  const handleClearSavedWords = useCallback(() => {
+    setSavedWords([]);
   }, []);
 
   const completedChallenges = Object.values(lessonProgress.challengeStats || {}).filter(
@@ -381,6 +433,7 @@ export default function App() {
             dailyRecords={dailyRecords}
             onSaveDailyRecord={handleSaveDailyRecord}
             onDeleteDailyRecord={handleDeleteDailyRecord}
+            onAutoSaveWords={handleAutoSaveWords}
             onBackToIndex={handleGoHome}
           />
         ) : (
@@ -481,6 +534,7 @@ export default function App() {
                 showEnglish={showEnglish}
                 savedWords={savedWords}
                 onToggleSaveWord={handleToggleSaveWord}
+                onAutoSaveWords={handleAutoSaveWords}
                 bestReadScore={lessonProgress.bestReadScore}
                 onUpdateBestReadScore={handleUpdateBestReadScore}
                 onNextStage={() => setActiveStage('challenge')}
@@ -494,6 +548,7 @@ export default function App() {
                 showEnglish={showEnglish}
                 challengeStats={lessonProgress.challengeStats}
                 onUpdateChallengeStats={handleUpdateChallengeStats}
+                onAutoSaveWords={handleAutoSaveWords}
                 onNextStage={() => setActiveStage('writing')}
               />
             )}
@@ -546,6 +601,7 @@ export default function App() {
         savedWords={savedWords}
         showEnglish={showEnglish}
         onRemoveWord={handleRemoveSavedWord}
+        onClearAll={handleClearSavedWords}
       />
     </div>
   );

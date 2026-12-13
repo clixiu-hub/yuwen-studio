@@ -31,6 +31,7 @@ import {
   extractHanzi,
   pickBestAlternative,
 } from '../utils/readingAlign';
+import { buildReadingMissedEntries, getCharPinyin } from '../utils/autoNotebook';
 
 const TASK_META = [
   { id: 't1', num: '1', short: '认字', title: '认字听音关', desc: '看生字选正确拼音与词语' },
@@ -72,6 +73,7 @@ export default function DailyHomework({
   dailyRecords,
   onSaveDailyRecord,
   onDeleteDailyRecord,
+  onAutoSaveWords,
   onBackToIndex,
 }) {
   const todayKey = getTodayKey();
@@ -354,6 +356,16 @@ export default function DailyHomework({
       const paceScore = attempted > 0 ? Math.round(paceMax * completionRatio) : 0;
       const score = Math.max(0, Math.min(100, accuracyCoverage + paceScore));
 
+      if (track.missedChars.length > 0 && onAutoSaveWords && hw.task5?.lessonId) {
+        const srcLesson = LESSONS_BY_ID[hw.task5.lessonId];
+        if (srcLesson) {
+          const missedEntries = buildReadingMissedEntries(srcLesson, track.missedChars, 'homework', 8);
+          if (missedEntries.length > 0) {
+            onAutoSaveWords(missedEntries);
+          }
+        }
+      }
+
       setT5Running(false);
       setT5MicStatus('idle');
       setT5Result({
@@ -367,7 +379,7 @@ export default function DailyHomework({
         attempted,
       });
     },
-    [computeT5Tracking, hw.task5, stopT5Hardware]
+    [computeT5Tracking, hw.task5, onAutoSaveWords, stopT5Hardware]
   );
 
   const startT5 = () => {
@@ -594,6 +606,16 @@ export default function DailyHomework({
     }));
     if (solved) {
       playAudioKey(item.audioKey, { fallbackText: `${item.char}，${item.word}` });
+    } else if (onAutoSaveWords) {
+      onAutoSaveWords({
+        word: item.word || item.char,
+        pinyin: item.pinyin || getCharPinyin(item.word || item.char),
+        audioKey: item.audioKey || null,
+        zh: item.meaningZh || `生字“${item.char}”：${item.word}`,
+        en: '',
+        source: 'homework',
+        lessonLabel: item.lessonLabel || '',
+      });
     }
   };
 
@@ -611,6 +633,17 @@ export default function DailyHomework({
     }));
     if (solved) {
       playAudioKey(q.audioKey, { fallbackText: q.word });
+    } else if (onAutoSaveWords) {
+      const correctOpt = (q.options || []).find((o) => o.id === q.answer);
+      onAutoSaveWords({
+        word: q.word,
+        pinyin: q.pinyin || getCharPinyin(q.word),
+        audioKey: q.audioKey || null,
+        zh: correctOpt ? correctOpt.text : q.feedbackZh || '',
+        en: q.feedbackEn || '',
+        source: 'homework',
+        lessonLabel: q.lessonLabel || '',
+      });
     }
   };
 
@@ -629,6 +662,16 @@ export default function DailyHomework({
     if (solved && q.kind === 'lookAlike') {
       playAudioKey(q.audioKey, {
         fallbackText: `${q.sentenceBefore}${q.answer}${q.sentenceAfter}`,
+      });
+    } else if (!solved && q.kind === 'lookAlike' && onAutoSaveWords) {
+      onAutoSaveWords({
+        word: q.answer,
+        pinyin: getCharPinyin(q.answer),
+        audioKey: q.audioKey || null,
+        zh: q.explanationZh || `易混字：${q.sentenceBefore}【${q.answer}】${q.sentenceAfter}`,
+        en: q.explanationEn || '',
+        source: 'homework',
+        lessonLabel: q.lessonLabel || '',
       });
     }
   };
