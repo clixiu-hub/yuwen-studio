@@ -18,7 +18,7 @@ import {
   Sparkles,
   ArrowRight,
 } from 'lucide-react';
-import { LESSONS_BY_ID, READY_LESSON_IDS } from '../data/lessonsIndex';
+import { COURSE_UNITS, LESSONS_BY_ID, READY_LESSON_IDS } from '../data/lessonsIndex';
 import { ALL_HANZI_DATA } from '../data/hanziRegistry';
 import {
   generateDailyHomework,
@@ -83,6 +83,7 @@ export default function DailyHomework({
     detectLearnedLessonIds(progressByLesson)
   );
   const [variant, setVariant] = useState(0);
+  const [scopeExpanded, setScopeExpanded] = useState(false);
   const [savedToast, setSavedToast] = useState('');
 
   const hw = useMemo(
@@ -495,6 +496,31 @@ export default function DailyHomework({
     });
   };
 
+  const handleToggleUnitScope = (unit) => {
+    const unitIds = unit.lessons.filter((l) => l.ready).map((l) => l.id);
+    if (unitIds.length === 0) return;
+    setSelectedLessonIds((prev) => {
+      const allSelected = unitIds.every((id) => prev.includes(id));
+      let next;
+      if (allSelected) {
+        next = prev.filter((id) => !unitIds.includes(id));
+        if (next.length === 0) next = [unitIds[0]];
+      } else {
+        next = Array.from(new Set([...prev, ...unitIds]));
+      }
+      const nextHw = generateDailyHomework({ lessonIds: next, dateKey: todayKey, variant });
+      resetHomeworkState(nextHw.task5?.limitSeconds);
+      return next;
+    });
+  };
+
+  const handleSelectAllScope = () => {
+    const next = [...READY_LESSON_IDS];
+    setSelectedLessonIds(next);
+    const nextHw = generateDailyHomework({ lessonIds: next, dateKey: todayKey, variant });
+    resetHomeworkState(nextHw.task5?.limitSeconds);
+  };
+
   const handleReshuffle = () => {
     const nextVariant = variant + 1;
     setVariant(nextVariant);
@@ -641,36 +667,80 @@ export default function DailyHomework({
 
       {activeTab === 'today' ? (
         <>
-          {/* Learned Lessons Picker + Reshuffle */}
-          <div className="daily-scope-bar">
-            <div className="chip-row" style={{ alignItems: 'center' }}>
-              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                复习范围（勾选已学课文）：
-              </span>
-              {READY_LESSON_IDS.map((id) => {
-                const L = LESSONS_BY_ID[id];
-                const checked = selectedLessonIds.includes(id);
-                return (
+          {/* Learned Lessons Picker (Compact & Unit-Grouped for all 27 lessons) + Reshuffle */}
+          <div className="daily-scope-bar" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+                  复习范围：已选 {selectedLessonIds.length} / {READY_LESSON_IDS.length} 课
+                </span>
+                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                  （{selectedLessonIds.slice(0, 4).map((id) => `第${LESSONS_BY_ID[id]?.lessonNumber}课`).join('、')}
+                  {selectedLessonIds.length > 4 ? ` 等 ${selectedLessonIds.length} 课` : ''}）
+                </span>
+                <button
+                  id="daily-scope-expand-btn"
+                  className="select-chip"
+                  onClick={() => setScopeExpanded((v) => !v)}
+                >
+                  {scopeExpanded ? '收起选课面板 ▲' : '按单元勾选已学课文 ▾'}
+                </button>
+                {selectedLessonIds.length < READY_LESSON_IDS.length && (
                   <button
-                    key={id}
-                    id={`daily-scope-${id}`}
-                    className={`select-chip ${checked ? 'active' : ''}`}
-                    onClick={() => handleToggleLessonScope(id)}
+                    id="daily-scope-all-btn"
+                    className="select-chip"
+                    onClick={handleSelectAllScope}
                   >
-                    {checked ? '✓ ' : ''}第{L.lessonNumber}课《{L.title}》
+                    全选本册 {READY_LESSON_IDS.length} 课
                   </button>
-                );
-              })}
+                )}
+              </div>
+
+              <button
+                id="daily-reshuffle-btn"
+                className="btn-secondary"
+                style={{ padding: '6px 13px', fontSize: 12.5 }}
+                onClick={handleReshuffle}
+              >
+                <Shuffle size={14} /> 换一套新题
+              </button>
             </div>
 
-            <button
-              id="daily-reshuffle-btn"
-              className="btn-secondary"
-              style={{ padding: '6px 13px', fontSize: 12.5 }}
-              onClick={handleReshuffle}
-            >
-              <Shuffle size={14} /> 换一套新题
-            </button>
+            {scopeExpanded && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px dashed var(--border-soft)' }}>
+                {COURSE_UNITS.map((unit) => {
+                  const readyEntries = unit.lessons.filter((l) => l.ready && LESSONS_BY_ID[l.id]);
+                  const unitAllChecked = readyEntries.every((l) => selectedLessonIds.includes(l.id));
+                  return (
+                    <div key={unit.id} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        className={`select-chip ${unitAllChecked ? 'active' : ''}`}
+                        style={{ fontWeight: 700, fontSize: 12 }}
+                        onClick={() => handleToggleUnitScope(unit)}
+                        title={`一键勾选/取消${unit.unitNumber}`}
+                      >
+                        {unitAllChecked ? '✓ ' : ''}{unit.unitNumber}
+                      </button>
+                      {readyEntries.map((entry) => {
+                        const L = LESSONS_BY_ID[entry.id];
+                        const checked = selectedLessonIds.includes(entry.id);
+                        return (
+                          <button
+                            key={entry.id}
+                            id={`daily-scope-${entry.id}`}
+                            className={`select-chip ${checked ? 'active' : ''}`}
+                            style={{ fontSize: 12 }}
+                            onClick={() => handleToggleLessonScope(entry.id)}
+                          >
+                            {checked ? '✓ ' : ''}第{L.lessonNumber}课《{L.title}》
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* 5-Task Scoreboard & Navigation */}
