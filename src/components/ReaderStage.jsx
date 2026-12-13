@@ -114,20 +114,11 @@ function alignSpokenToTarget(targetText, spokenText) {
   return { okSet, errSet, furthest, total: t.length };
 }
 
-function getTimedLimitSeconds(scope, preset) {
-  if (scope === 'full') {
-    if (preset === 'relaxed') return 150;
-    if (preset === 'fast') return 90;
-    return 120;
-  }
-  if (scope === 'p3') {
-    if (preset === 'relaxed') return 75;
-    if (preset === 'fast') return 45;
-    return 60;
-  }
-  if (preset === 'relaxed') return 55;
-  if (preset === 'fast') return 30;
-  return 42;
+function getTimedLimitSeconds(scope) {
+  if (scope === 'full') return 180; // 3:00 (generous for 321 chars)
+  if (scope === 'p3') return 90;    // 1:30
+  if (scope === 'p1') return 75;    // 1:15
+  return 65;                        // 1:05 for p4
 }
 
 function formatClock(sec) {
@@ -162,10 +153,9 @@ export default function ReaderStage({
 
   // Timed Reading Aloud Challenge state
   const [timedScope, setTimedScope] = useState('full');
-  const [timedPreset, setTimedPreset] = useState('standard');
   const [timedRunning, setTimedRunning] = useState(false);
-  const [timedTotalSeconds, setTimedTotalSeconds] = useState(120);
-  const [timedSecondsLeft, setTimedSecondsLeft] = useState(120);
+  const [timedTotalSeconds, setTimedTotalSeconds] = useState(180);
+  const [timedSecondsLeft, setTimedSecondsLeft] = useState(180);
   const [timedMicStatus, setTimedMicStatus] = useState('idle'); // 'idle' | 'listening' | 'blocked' | 'unsupported'
   const [timedTranscript, setTimedTranscript] = useState('');
   const [timedCharMarks, setTimedCharMarks] = useState({});
@@ -176,7 +166,7 @@ export default function ReaderStage({
   const recognitionRef = useRef(null);
   const runningRef = useRef(false);
   const startedAtRef = useRef(null);
-  const totalSecRef = useRef(120);
+  const totalSecRef = useRef(180);
   const committedTranscriptRef = useRef('');
   const latestTranscriptRef = useRef('');
   const latestMarksRef = useRef({});
@@ -445,7 +435,7 @@ export default function ReaderStage({
     handleStopAudio();
     stopTimedHardware();
 
-    const limit = getTimedLimitSeconds(timedScope, timedPreset);
+    const limit = getTimedLimitSeconds(timedScope);
     scopeRef.current = timedScope;
     totalSecRef.current = limit;
     startedAtRef.current = Date.now();
@@ -595,7 +585,7 @@ export default function ReaderStage({
   };
 
   const renderTimedMode = () => {
-    const limitSec = getTimedLimitSeconds(timedScope, timedPreset);
+    const limitSec = getTimedLimitSeconds(timedScope);
     const pct = timedRunning
       ? Math.max(0, Math.min(100, (timedSecondsLeft / timedTotalSeconds) * 100))
       : 100;
@@ -645,10 +635,10 @@ export default function ReaderStage({
                   朗读范围：
                 </span>
                 {[
-                  ['full', `全文挑战 (${fullArticleHanziCount}字)`],
-                  ['p1', '第一段'],
-                  ['p3', '第三段'],
-                  ['p4', '第四段'],
+                  ['full', `全文挑战 (${fullArticleHanziCount}字 · 3分钟)`],
+                  ['p1', '第一段 (75秒)'],
+                  ['p3', '第三段 (90秒)'],
+                  ['p4', '第四段 (65秒)'],
                 ].map(([id, lbl]) => (
                   <button
                     key={id}
@@ -656,29 +646,6 @@ export default function ReaderStage({
                     style={{ padding: '5px 12px', fontSize: 12.5 }}
                     onClick={() => {
                       setTimedScope(id);
-                      setTimedResult(null);
-                    }}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-
-              <div className="chip-row" style={{ alignItems: 'center' }}>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
-                  限时节奏：
-                </span>
-                {[
-                  ['relaxed', `轻松 (${getTimedLimitSeconds(timedScope, 'relaxed')}秒)`],
-                  ['standard', `标准 (${getTimedLimitSeconds(timedScope, 'standard')}秒)`],
-                  ['fast', `飞速挑战 (${getTimedLimitSeconds(timedScope, 'fast')}秒)`],
-                ].map(([id, lbl]) => (
-                  <button
-                    key={id}
-                    className={`btn-secondary ${timedPreset === id ? 'active' : ''}`}
-                    style={{ padding: '5px 12px', fontSize: 12.5 }}
-                    onClick={() => {
-                      setTimedPreset(id);
                       setTimedResult(null);
                     }}
                   >
