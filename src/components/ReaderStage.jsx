@@ -18,7 +18,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { playAudioKey, playAudioSequence, stopSpeaking, speakChinese } from '../utils/speech';
-import { alignSpokenToTarget, extractHanzi } from '../utils/readingAlign';
+import { alignSpokenToTarget, extractHanzi, pickBestAlternative } from '../utils/readingAlign';
 
 // Tokenizes a Chinese sentence into clickable glossary terms + plain text segments
 function tokenizeSentence(text, glossaryKeys) {
@@ -62,11 +62,11 @@ function renderWithComplexPinyin(str, complexPinyinMap, showComplexPinyin) {
 }
 
 function getTimedLimitSeconds(scope) {
-  if (scope === 'full') return 180; // 3:00 (generous for 321 chars)
-  if (scope === 'p3') return 90;    // 1:30
-  if (scope === 'p1') return 75;    // 1:15
-  if (scope === 'p2') return 25;    // 0:25 for 1-sentence paragraph 2
-  return 65;                        // 1:05 for p4
+  if (scope === 'full') return 240; // 4:00 (super relaxed for 321 chars)
+  if (scope === 'p3') return 110;   // 1:50
+  if (scope === 'p1') return 100;   // 1:40
+  if (scope === 'p2') return 35;    // 0:35 for 1-sentence paragraph 2
+  return 75;                        // 1:15 for p4
 }
 
 function formatClock(sec) {
@@ -102,8 +102,8 @@ export default function ReaderStage({
   // Timed Reading Aloud Challenge state
   const [timedScope, setTimedScope] = useState('full');
   const [timedRunning, setTimedRunning] = useState(false);
-  const [timedTotalSeconds, setTimedTotalSeconds] = useState(180);
-  const [timedSecondsLeft, setTimedSecondsLeft] = useState(180);
+  const [timedTotalSeconds, setTimedTotalSeconds] = useState(240);
+  const [timedSecondsLeft, setTimedSecondsLeft] = useState(240);
   const [timedMicStatus, setTimedMicStatus] = useState('idle'); // 'idle' | 'listening' | 'blocked' | 'unsupported'
   const [timedTranscript, setTimedTranscript] = useState('');
   const [timedCharMarks, setTimedCharMarks] = useState({});
@@ -115,7 +115,7 @@ export default function ReaderStage({
   const recognitionRef = useRef(null);
   const runningRef = useRef(false);
   const startedAtRef = useRef(null);
-  const totalSecRef = useRef(180);
+  const totalSecRef = useRef(240);
   const committedTranscriptRef = useRef('');
   const latestTranscriptRef = useRef('');
   const latestMarksRef = useRef({});
@@ -445,6 +445,12 @@ export default function ReaderStage({
     setTimedSentenceResets({});
     setTimedMicStatus('idle');
 
+    const sessionTargetHanzi = extractHanzi(
+      getTimedSentencesForScope(timedScope)
+        .map((s) => s.text)
+        .join('')
+    );
+
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SR) {
       const startRecognitionLoop = () => {
@@ -454,6 +460,7 @@ export default function ReaderStage({
           rec.lang = 'zh-CN';
           rec.continuous = true;
           rec.interimResults = true;
+          rec.maxAlternatives = 5;
           let segmentFull = '';
 
           rec.onstart = () => {
@@ -467,7 +474,7 @@ export default function ReaderStage({
             let rebuiltFinal = '';
             let interim = '';
             for (let i = 0; i < ev.results.length; i += 1) {
-              const piece = ev.results[i][0]?.transcript || '';
+              const piece = pickBestAlternative(ev.results[i], sessionTargetHanzi);
               if (ev.results[i].isFinal) rebuiltFinal += piece;
               else interim += piece;
             }
@@ -489,7 +496,7 @@ export default function ReaderStage({
             if (runningRef.current) {
               setTimeout(() => {
                 if (runningRef.current) startRecognitionLoop();
-              }, 80);
+              }, 10);
             }
           };
 
@@ -638,11 +645,11 @@ export default function ReaderStage({
                   朗读范围：
                 </span>
                 {[
-                  ['full', `全文挑战 (${fullArticleHanziCount}字 · 3分钟)`],
-                  ['p1', '第一段 (75秒)'],
-                  ['p2', '第二段 (25秒)'],
-                  ['p3', '第三段 (90秒)'],
-                  ['p4', '第四段 (65秒)'],
+                  ['full', `全文挑战 (${fullArticleHanziCount}字 · 4分钟)`],
+                  ['p1', '第一段 (100秒)'],
+                  ['p2', '第二段 (35秒)'],
+                  ['p3', '第三段 (110秒)'],
+                  ['p4', '第四段 (75秒)'],
                 ].map(([id, lbl]) => (
                   <button
                     key={id}
