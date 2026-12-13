@@ -294,12 +294,25 @@ export default function App() {
               }
             }}
           >
-            <div className="brand-seal" aria-hidden="true">
-              语
+            <div
+              className="brand-seal"
+              aria-hidden="true"
+              style={{
+                padding: 0,
+                overflow: 'hidden',
+                background: '#fdf3dc',
+                border: '1.5px solid rgba(184, 122, 30, 0.35)',
+              }}
+            >
+              <img
+                src="./apple-touch-icon.png"
+                alt=""
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
             </div>
             <div>
-              <div className="brand-title">青树语文工坊</div>
-              <div className="brand-sub">统编版 · 三年级上册 · 故事精读与读写</div>
+              <div className="brand-title">小蜜蜂语文书屋</div>
+              <div className="brand-sub">Bumble Bee Chinese Studio · 语文三年级上册</div>
             </div>
           </div>
 
