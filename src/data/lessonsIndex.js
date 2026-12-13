@@ -2,6 +2,12 @@ import { lesson1 } from './lesson1';
 import { lesson2 } from './lesson2';
 import { lesson3 } from './lesson3';
 import { lesson4 } from './lesson4';
+import { lesson5 } from './lesson5';
+import { lesson6 } from './lesson6';
+import { lesson7 } from './lesson7';
+import { lesson8 } from './lesson8';
+import { lesson9 } from './lesson9';
+import { lesson10 } from './lesson10';
 
 // Enrich Lesson 1 with unitId / lessonType / coverSummary so all lessons share one unified shape
 const enrichedLesson1 = {
@@ -17,6 +23,12 @@ export const LESSONS_BY_ID = {
   [lesson2.id]: lesson2,
   [lesson3.id]: lesson3,
   [lesson4.id]: lesson4,
+  [lesson5.id]: lesson5,
+  [lesson6.id]: lesson6,
+  [lesson7.id]: lesson7,
+  [lesson8.id]: lesson8,
+  [lesson9.id]: lesson9,
+  [lesson10.id]: lesson10,
 };
 
 export const READY_LESSON_IDS = [
@@ -24,6 +36,12 @@ export const READY_LESSON_IDS = [
   lesson2.id,
   lesson3.id,
   lesson4.id,
+  lesson5.id,
+  lesson6.id,
+  lesson7.id,
+  lesson8.id,
+  lesson9.id,
+  lesson10.id,
 ];
 
 export const COURSE_UNITS = [
@@ -47,36 +65,9 @@ export const COURSE_UNITS = [
     goalZh: '运用多种方法理解难懂的词语，感受秋天的诗意与色彩。',
     lessons: [
       { id: 'g3s1-l4', ready: true },
-      {
-        id: 'g3s1-l5',
-        ready: false,
-        lessonNumber: '5',
-        lessonType: '精读课文',
-        title: '铺满金色巴掌的水泥道',
-        titleEn: 'The Cement Path Covered in Golden Palms',
-        author: '张秋生',
-        summaryZh: '秋雨初晴，梧桐树落叶像一个个金色小巴掌贴在水泥道上。',
-      },
-      {
-        id: 'g3s1-l6',
-        ready: false,
-        lessonNumber: '6',
-        lessonType: '精读课文',
-        title: '秋天的雨',
-        titleEn: 'Autumn Rain',
-        author: '陶金鸿',
-        summaryZh: '秋雨是一把钥匙、一盒五彩缤纷的颜料、一曲丰收欢乐的歌。',
-      },
-      {
-        id: 'g3s1-l7',
-        ready: false,
-        lessonNumber: '7*',
-        lessonType: '略读现代诗',
-        title: '听听，秋的声音',
-        titleEn: 'Listen to the Sounds of Autumn',
-        author: '毕国瑛',
-        summaryZh: '大树抖手臂、蟋蟀振翅膀、大雁撒叮咛——走进秋天的音乐厅。',
-      },
+      { id: 'g3s1-l5', ready: true },
+      { id: 'g3s1-l6', ready: true },
+      { id: 'g3s1-l7', ready: true },
     ],
   },
   {
@@ -86,35 +77,18 @@ export const COURSE_UNITS = [
     themeEn: 'Magical Fairy Tales',
     goalZh: '感受童话丰富的想象，试着自己编童话。',
     lessons: [
+      { id: 'g3s1-l8', ready: true },
+      { id: 'g3s1-l9', ready: true },
+      { id: 'g3s1-l10', ready: true },
       {
-        id: 'g3s1-l8',
+        id: 'g3s1-l11',
         ready: false,
-        lessonNumber: '8',
-        lessonType: '精读童话',
-        title: '卖火柴的小女孩',
-        titleEn: 'The Little Match Girl',
-        author: '安徒生（丹麦）',
-        summaryZh: '大年夜五次擦燃火柴，感受小女孩对温暖、亲情与幸福的向往。',
-      },
-      {
-        id: 'g3s1-l9',
-        ready: false,
-        lessonNumber: '9*',
+        lessonNumber: '11*',
         lessonType: '略读童话',
-        title: '那一定会很好',
-        titleEn: 'That Would Be Wonderful',
-        author: '流火',
-        summaryZh: '一粒种子变成大树、手推车、椅子和阳台木地板的温暖旅程。',
-      },
-      {
-        id: 'g3s1-l10',
-        ready: false,
-        lessonNumber: '10',
-        lessonType: '科普童话',
-        title: '在牛肚子里旅行',
-        titleEn: 'A Journey Inside a Cow’s Belly',
-        author: '张之路',
-        summaryZh: '两只小蟋蟀惊险又有趣的反刍大冒险，见证真挚的友谊。',
+        title: '一块奶酪',
+        titleEn: 'A Piece of Cheese',
+        author: '辛勤',
+        summaryZh: '蚂蚁队长搬运奶酪的故事（待上传教材第二部分 PDF 后解锁）。',
       },
     ],
   },
