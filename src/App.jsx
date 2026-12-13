@@ -29,7 +29,7 @@ function loadSavedState() {
 const STAGES = [
   { id: 'warmup', num: '01', title: '先认生字', sub: '10 个新字 · 看图组词' },
   { id: 'reader', num: '02', title: '课文精读', sub: '分段读 · 限时朗读打分' },
-  { id: 'challenge', num: '03', title: '词句小游戏', sub: '词语搭配 · 字形辨析' },
+  { id: 'challenge', num: '03', title: '词句小游戏', sub: '词义猜猜 · 搭配 · 辨字' },
   { id: 'writing', num: '04', title: '写字与练笔', sub: '田字格写字 · 我的学校' },
 ];
 
@@ -43,9 +43,13 @@ export default function App() {
   const [masteredNewChars, setMasteredNewChars] = useState(saved?.masteredNewChars || []);
   const [masteredChars, setMasteredChars] = useState(saved?.masteredChars || []);
   const [savedWords, setSavedWords] = useState(saved?.savedWords || []);
-  const [challengeStats, setChallengeStats] = useState(
-    saved?.challengeStats || { collocations: false, lookAlikes: false, comprehension: false }
-  );
+  const [challengeStats, setChallengeStats] = useState({
+    wordMeaning: false,
+    collocations: false,
+    lookAlikes: false,
+    comprehension: false,
+    ...(saved?.challengeStats || {}),
+  });
   const [journalEntries, setJournalEntries] = useState(saved?.journalEntries || []);
   const [bestReadScore, setBestReadScore] = useState(saved?.bestReadScore ?? null);
 
@@ -175,7 +179,7 @@ export default function App() {
               )}
               <span className="progress-stat">
                 <Award size={15} color="var(--brand-green)" />
-                小游戏 <strong>{completedChallenges}/3</strong>
+                小游戏 <strong>{completedChallenges}/4</strong>
               </span>
               <span className="progress-stat">
                 <PenTool size={15} color="var(--brand-terracotta)" />

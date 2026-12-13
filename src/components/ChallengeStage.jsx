@@ -9,7 +9,28 @@ export default function ChallengeStage({
   onUpdateChallengeStats,
   onNextStage,
 }) {
-  const [activeSubtab, setActiveSubtab] = useState('collocations');
+  const [activeSubtab, setActiveSubtab] = useState('wordMeaning');
+
+  // --- Subtab 0: Word Meaning Quiz (词义猜猜猜) ---
+  const wordMeanings = lesson.challenges.wordMeanings || [];
+  const [wordMeaningAnswers, setWordMeaningAnswers] = useState({});
+
+  const handleWordMeaningPick = (q, optId) => {
+    const next = { ...wordMeaningAnswers, [q.id]: optId };
+    setWordMeaningAnswers(next);
+    if (optId === q.answer) {
+      playAudioKey(q.audioKey, { fallbackText: q.word });
+    }
+    const allCorrect =
+      wordMeanings.length > 0 && wordMeanings.every((item) => next[item.id] === item.answer);
+    if (allCorrect) {
+      onUpdateChallengeStats('wordMeaning', true);
+    }
+  };
+
+  const resetWordMeanings = () => {
+    setWordMeaningAnswers({});
+  };
 
   // --- Subtab 1: Collocation Matching ---
   const rightChoices = useMemo(() => {
@@ -86,6 +107,9 @@ export default function ChallengeStage({
     }
   };
 
+  const wordMeaningScore = wordMeanings.filter(
+    (q) => wordMeaningAnswers[q.id] === q.answer
+  ).length;
   const lookAlikeScore = lesson.challenges.lookAlikes.filter(
     (q) => lookAlikeAnswers[q.id] === q.answer
   ).length;
@@ -99,8 +123,8 @@ export default function ChallengeStage({
         <div>
           <h2>词句小游戏 · 边玩边回味课文</h2>
           <p>
-            通过词语配对、火眼金睛辨字形、品读妙句三个小游戏，加深对课文的理解。
-            {showEnglish && ' — Play with vivid collocations, look-alike characters, and story craft.'}
+            通过词义猜猜猜、词语搭配、火眼金睛辨字形、品读妙句四个小游戏，加深对课文词句的理解。
+            {showEnglish && ' — Play with word meanings, vivid collocations, look-alike characters, and story craft.'}
           </p>
         </div>
         <button id="challenge-next-btn" className="btn-primary" onClick={onNextStage}>
@@ -110,6 +134,14 @@ export default function ChallengeStage({
 
       {/* Sub-Challenge Tabs */}
       <div className="subtab-row">
+        <button
+          id="subtab-wordmeaning"
+          className={`btn-secondary ${activeSubtab === 'wordMeaning' ? 'active' : ''}`}
+          onClick={() => setActiveSubtab('wordMeaning')}
+        >
+          {challengeStats.wordMeaning ? <CheckCircle2 size={15} /> : <Sparkles size={15} />}
+          词义猜猜猜 ({wordMeaningScore}/{wordMeanings.length})
+        </button>
         <button
           id="subtab-collocations"
           className={`btn-secondary ${activeSubtab === 'collocations' ? 'active' : ''}`}
@@ -135,6 +167,177 @@ export default function ChallengeStage({
           品读妙句 ({compScore}/{lesson.challenges.comprehension.length})
         </button>
       </div>
+
+      {/* Subtab 0: Word Meaning Quiz (词义猜猜猜) */}
+      {activeSubtab === 'wordMeaning' && (
+        <div className="challenge-card">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 16,
+            }}
+          >
+            <div>
+              <h3 style={{ margin: 0, fontFamily: 'var(--font-serif-cn)', fontSize: 20 }}>
+                词义猜猜猜 · 选出词语的正确意思
+              </h3>
+              <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                根据刚学过的课文和原句线索，为每个词语挑出最准确的解释！
+                {showEnglish && ' — Pick the right explanation for each vocabulary word from the lesson.'}
+              </p>
+            </div>
+            <button className="btn-secondary" onClick={resetWordMeanings}>
+              <RotateCcw size={14} /> 重新玩
+            </button>
+          </div>
+
+          <div className="quiz-list">
+            {wordMeanings.map((q, idx) => {
+              const picked = wordMeaningAnswers[q.id];
+              const isCorrect = picked === q.answer;
+              const parts = q.contextZh.split(/【|】/);
+
+              return (
+                <div key={q.id} className="quiz-item">
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      marginBottom: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>
+                        第 {idx + 1} 题
+                      </span>
+                      <span
+                        style={{
+                          fontFamily: 'var(--font-serif-cn)',
+                          fontSize: 24,
+                          fontWeight: 700,
+                          color: 'var(--brand-green)',
+                        }}
+                      >
+                        {q.word}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: 600,
+                          color: 'var(--brand-terracotta)',
+                        }}
+                      >
+                        {q.pinyin}
+                      </span>
+                    </div>
+
+                    <button
+                      className="btn-secondary"
+                      style={{ padding: '4px 11px', fontSize: 12.5 }}
+                      title={`听“${q.word}”的读音`}
+                      onClick={() => playAudioKey(q.audioKey, { fallbackText: q.word })}
+                    >
+                      <Volume2 size={13} /> 听读音
+                    </button>
+                  </div>
+
+                  <p
+                    style={{
+                      margin: '0 0 12px',
+                      fontSize: 14.5,
+                      color: 'var(--ink-secondary)',
+                      fontFamily: 'var(--font-serif-cn)',
+                    }}
+                  >
+                    课文原句：“
+                    {parts.map((part, pIdx) =>
+                      pIdx === 1 ? (
+                        <strong
+                          key={pIdx}
+                          style={{
+                            color: 'var(--brand-terracotta)',
+                            background: 'var(--bg-terracotta-tint)',
+                            padding: '1px 5px',
+                            borderRadius: 5,
+                          }}
+                        >
+                          {part}
+                        </strong>
+                      ) : (
+                        <span key={pIdx}>{part}</span>
+                      )
+                    )}
+                    ”
+                  </p>
+
+                  <div className="comp-options">
+                    {q.options.map((opt) => {
+                      let cls = 'comp-option-btn';
+                      if (picked === opt.id) {
+                        cls += opt.id === q.answer ? ' correct' : ' wrong';
+                      }
+                      return (
+                        <button
+                          key={opt.id}
+                          className={cls}
+                          onClick={() => handleWordMeaningPick(q, opt.id)}
+                        >
+                          <strong style={{ marginRight: 8 }}>{opt.id.toUpperCase()}.</strong>
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {picked && (
+                    <div className={`feedback-banner ${isCorrect ? 'ok' : 'retry'}`}>
+                      {isCorrect
+                        ? q.feedbackZh
+                        : `再想想课文里“${q.word}”出现的画面，换一个选项试试看！`}
+                      {isCorrect && showEnglish && (
+                        <div style={{ marginTop: 4, opacity: 0.85 }}>{q.feedbackEn}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {wordMeanings.length > 0 && wordMeaningScore === wordMeanings.length && (
+            <div
+              className="feedback-banner ok"
+              style={{
+                marginTop: 18,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+              }}
+            >
+              <span>
+                <Trophy size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} />
+                太棒了！本课 8 个重点词语的意思全部理解透彻啦！
+              </span>
+              <button
+                className="btn-primary"
+                style={{ padding: '7px 14px', fontSize: 13 }}
+                onClick={() => setActiveSubtab('collocations')}
+              >
+                玩下一个游戏 <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Subtab 1: Collocations */}
       {activeSubtab === 'collocations' && (
