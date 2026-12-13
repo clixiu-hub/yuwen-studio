@@ -68,8 +68,43 @@ function scoreColorClass(score) {
 }
 
 const DAILY_DRAFT_STORAGE_KEY = 'yuwen_studio_daily_draft_v1';
+const TASK_IDS = ['t1', 't2', 't3', 't4', 't5'];
 
-function loadTodayDraft(todayKey) {
+function hasAnyDraftWork(draft) {
+  if (!draft) return false;
+  return (
+    Object.keys(draft.t1Ans || {}).length > 0 ||
+    Object.keys(draft.t2Ans || {}).length > 0 ||
+    Object.keys(draft.t3Ans || {}).length > 0 ||
+    Object.keys(draft.t4Scores || {}).length > 0 ||
+    Boolean(draft.t5Result) ||
+    Object.values(draft.importedScores || {}).some((v) => v !== null && v !== undefined)
+  );
+}
+
+function mergeRecordScoresForSet(dailyRecords, dateKey, variant) {
+  const merged = { t1: null, t2: null, t3: null, t4: null, t5: null };
+  const matching = (dailyRecords || []).filter(
+    (r) => r.dateKey === dateKey && (r.variant ?? 0) === (variant ?? 0)
+  );
+  // Iterate oldest -> newest so latest non-null score wins
+  for (const rec of matching.slice().reverse()) {
+    for (const k of TASK_IDS) {
+      const val = rec?.scores?.[k];
+      if (val !== null && val !== undefined) merged[k] = val;
+    }
+  }
+  return merged;
+}
+
+function firstUnfinishedTask(scoresMap) {
+  for (const k of TASK_IDS) {
+    if (scoresMap[k] === null || scoresMap[k] === undefined) return k;
+  }
+  return 't1';
+}
+
+function loadTodayDraftFromStorage(todayKey) {
   try {
     const raw = localStorage.getItem(DAILY_DRAFT_STORAGE_KEY);
     if (!raw) return null;
@@ -81,31 +116,123 @@ function loadTodayDraft(todayKey) {
   }
 }
 
+function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) {
+  const storageDraft = loadTodayDraftFromStorage(todayKey);
+  const validPropDraft = propDraft && propDraft.dateKey === todayKey ? propDraft : null;
+
+  let draft = validPropDraft;
+  if (
+    storageDraft &&
+    (!draft || (storageDraft.updatedAt || 0) >= (draft.updatedAt || 0))
+  ) {
+    draft = storageDraft;
+  }
+
+  const todayRecords = (dailyRecords || []).filter((r) => r.dateKey === todayKey);
+  const latestTodayRecord = todayRecords[0] || null;
+
+  // Case A: We have a draft with real progress for today
+  if (draft && hasAnyDraftWork(draft)) {
+    const variant = typeof draft.variant === 'number' ? draft.variant : 0;
+    const savedIds = (draft.selectedLessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
+    const recScores = mergeRecordScoresForSet(dailyRecords, todayKey, variant);
+    const importedScores = { t1: null, t2: null, t3: null, t4: null, t5: null };
+    for (const k of TASK_IDS) {
+      const fromDraft = draft.importedScores?.[k];
+      const fromRec = recScores[k];
+      if (fromDraft !== null && fromDraft !== undefined) importedScores[k] = fromDraft;
+      else if (fromRec !== null && fromRec !== undefined) importedScores[k] = fromRec;
+    }
+    return {
+      selectedLessonIds: savedIds.length > 0 ? savedIds : detectLearnedLessonIds(progressByLesson),
+      variant,
+      activeTask: draft.activeTask || 't1',
+      t1Ans: draft.t1Ans || {},
+      t2Ans: draft.t2Ans || {},
+      t3Ans: draft.t3Ans || {},
+      t4Idx: typeof draft.t4Idx === 'number' ? draft.t4Idx : 0,
+      t4Scores: draft.t4Scores || {},
+      t5Result: draft.t5Result || null,
+      importedScores,
+      restoredFromRecord: false,
+    };
+  }
+
+  // Case B: No live draft yet (e.g., upgraded from an earlier version), but today already has a saved record!
+  if (latestTodayRecord) {
+    const variant = typeof latestTodayRecord.variant === 'number' ? latestTodayRecord.variant : 0;
+    const snap = latestTodayRecord.draftSnapshot || null;
+    const recIds = (snap?.selectedLessonIds || latestTodayRecord.lessonIds || []).filter((id) =>
+      Boolean(LESSONS_BY_ID[id])
+    );
+    const mergedScores = mergeRecordScoresForSet(dailyRecords, todayKey, variant);
+    return {
+      selectedLessonIds: recIds.length > 0 ? recIds : detectLearnedLessonIds(progressByLesson),
+      variant,
+      activeTask: snap?.activeTask || firstUnfinishedTask(mergedScores),
+      t1Ans: snap?.t1Ans || {},
+      t2Ans: snap?.t2Ans || {},
+      t3Ans: snap?.t3Ans || {},
+      t4Idx: typeof snap?.t4Idx === 'number' ? snap.t4Idx : 0,
+      t4Scores: snap?.t4Scores || {},
+      t5Result: snap?.t5Result || null,
+      importedScores: mergedScores,
+      restoredFromRecord: true,
+    };
+  }
+
+  // Case C: Fresh day or empty draft with lesson scope preference
+  const draftIds = (draft?.selectedLessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
+  return {
+    selectedLessonIds: draftIds.length > 0 ? draftIds : detectLearnedLessonIds(progressByLesson),
+    variant: typeof draft?.variant === 'number' ? draft.variant : 0,
+    activeTask: draft?.activeTask || 't1',
+    t1Ans: {},
+    t2Ans: {},
+    t3Ans: {},
+    t4Idx: 0,
+    t4Scores: {},
+    t5Result: null,
+    importedScores: { t1: null, t2: null, t3: null, t4: null, t5: null },
+    restoredFromRecord: false,
+  };
+}
+
 export default function DailyHomework({
   showEnglish,
   progressByLesson,
   dailyRecords,
+  dailyDraft,
+  appVersion = 'v15',
+  onUpdateDailyDraft,
   onSaveDailyRecord,
   onDeleteDailyRecord,
   onAutoSaveWords,
   onBackToIndex,
 }) {
   const todayKey = getTodayKey();
-  const initialDraft = useMemo(() => loadTodayDraft(todayKey), [todayKey]);
+  const initialBoot = useMemo(
+    () => bootDailyHomework(todayKey, dailyDraft, dailyRecords, progressByLesson),
+    // Intentionally boot once per mount/day so live edits stay controlled locally
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [todayKey]
+  );
 
   const [activeTab, setActiveTab] = useState('today'); // 'today' | 'history'
-  const [activeTask, setActiveTask] = useState(() => initialDraft?.activeTask || 't1');
+  const [activeTask, setActiveTask] = useState(() => initialBoot.activeTask);
 
-  // Learned lessons selection (restores today's draft if present, else defaults to learned lessons or Lesson 1)
-  const [selectedLessonIds, setSelectedLessonIds] = useState(() => {
-    const savedIds = (initialDraft?.selectedLessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
-    return savedIds.length > 0 ? savedIds : detectLearnedLessonIds(progressByLesson);
-  });
-  const [variant, setVariant] = useState(() =>
-    typeof initialDraft?.variant === 'number' ? initialDraft.variant : 0
-  );
+  // Learned lessons selection (restores today's draft/record if present, else defaults to learned lessons or Lesson 1)
+  const [selectedLessonIds, setSelectedLessonIds] = useState(() => initialBoot.selectedLessonIds);
+  const [variant, setVariant] = useState(() => initialBoot.variant);
   const [scopeExpanded, setScopeExpanded] = useState(false);
-  const [savedToast, setSavedToast] = useState('');
+  const [savedToast, setSavedToast] = useState(() =>
+    initialBoot.restoredFromRecord ? '✓ 已自动恢复今日未完成的作业进度！' : ''
+  );
+
+  // Scores restored from today's previously saved record (e.g. from older build before draft answers existed)
+  const [importedScores, setImportedScores] = useState(() => initialBoot.importedScores);
+  const hasLiveInteractionRef = useRef(false);
+  const lastAutoSavedSigRef = useRef('');
 
   const hw = useMemo(
     () =>
@@ -118,16 +245,14 @@ export default function DailyHomework({
   );
 
   // --- Task 1, 2, 3 answer states: { [itemId]: { picked, solved, firstRight } } ---
-  const [t1Ans, setT1Ans] = useState(() => initialDraft?.t1Ans || {});
-  const [t2Ans, setT2Ans] = useState(() => initialDraft?.t2Ans || {});
-  const [t3Ans, setT3Ans] = useState(() => initialDraft?.t3Ans || {});
+  const [t1Ans, setT1Ans] = useState(() => initialBoot.t1Ans);
+  const [t2Ans, setT2Ans] = useState(() => initialBoot.t2Ans);
+  const [t3Ans, setT3Ans] = useState(() => initialBoot.t3Ans);
 
   // --- Task 4: Tianzige Writing (3 chars) ---
-  const [t4Idx, setT4Idx] = useState(() =>
-    typeof initialDraft?.t4Idx === 'number' ? initialDraft.t4Idx : 0
-  );
+  const [t4Idx, setT4Idx] = useState(() => initialBoot.t4Idx);
   const [t4ShowOutline, setT4ShowOutline] = useState(true);
-  const [t4Scores, setT4Scores] = useState(() => initialDraft?.t4Scores || {}); // { [char]: score0to100 }
+  const [t4Scores, setT4Scores] = useState(() => initialBoot.t4Scores); // { [char]: score0to100 }
   const [t4Status, setT4Status] = useState('请在田字格内按正确笔顺写出这个字！');
   const svgHostRef = useRef(null);
   const writerRef = useRef(null);
@@ -139,30 +264,44 @@ export default function DailyHomework({
   const [t5Transcript, setT5Transcript] = useState('');
   const [t5CharMarks, setT5CharMarks] = useState({});
   const [t5SentResets, setT5SentResets] = useState({});
-  const [t5Result, setT5Result] = useState(() => initialDraft?.t5Result || null);
+  const [t5Result, setT5Result] = useState(() => initialBoot.t5Result);
 
-  // Auto-persist today's live homework progress so refreshing or switching pages never loses completed tasks!
+  // Auto-persist today's live homework progress synchronously to both mirror key & App store
   useEffect(() => {
+    const payload = {
+      dateKey: todayKey,
+      selectedLessonIds,
+      variant,
+      activeTask,
+      t1Ans,
+      t2Ans,
+      t3Ans,
+      t4Idx,
+      t4Scores,
+      t5Result,
+      importedScores,
+      updatedAt: Date.now(),
+    };
     try {
-      localStorage.setItem(
-        DAILY_DRAFT_STORAGE_KEY,
-        JSON.stringify({
-          dateKey: todayKey,
-          selectedLessonIds,
-          variant,
-          activeTask,
-          t1Ans,
-          t2Ans,
-          t3Ans,
-          t4Idx,
-          t4Scores,
-          t5Result,
-        })
-      );
+      localStorage.setItem(DAILY_DRAFT_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [todayKey, selectedLessonIds, variant, activeTask, t1Ans, t2Ans, t3Ans, t4Idx, t4Scores, t5Result]);
+    onUpdateDailyDraft?.(payload);
+  }, [
+    todayKey,
+    selectedLessonIds,
+    variant,
+    activeTask,
+    t1Ans,
+    t2Ans,
+    t3Ans,
+    t4Idx,
+    t4Scores,
+    t5Result,
+    importedScores,
+    onUpdateDailyDraft,
+  ]);
 
   const t5TimerRef = useRef(null);
   const t5RecRef = useRef(null);
@@ -198,6 +337,8 @@ export default function DailyHomework({
     (nextLimit) => {
       stopSpeaking();
       stopT5Hardware();
+      hasLiveInteractionRef.current = false;
+      lastAutoSavedSigRef.current = '';
       setT1Ans({});
       setT2Ans({});
       setT3Ans({});
@@ -211,6 +352,7 @@ export default function DailyHomework({
       setT5CharMarks({});
       setT5SentResets({});
       setT5Result(null);
+      setImportedScores({ t1: null, t2: null, t3: null, t4: null, t5: null });
       t5LatestTranscriptRef.current = '';
       t5LatestMarksRef.current = {};
       t5LatestResetsRef.current = {};
@@ -268,6 +410,7 @@ export default function DailyHomework({
         setT4Status(`写得真稳！已完成 ${data.strokeNum + 1} 笔，还剩 ${data.strokesRemaining} 笔。`);
       },
       onComplete: (summary) => {
+        hasLiveInteractionRef.current = true;
         const m = summary.totalMistakes;
         const charScore = m <= 1 ? 100 : m <= 3 ? 90 : m <= 6 ? 80 : 70;
         setT4Scores((prev) => ({
@@ -410,6 +553,7 @@ export default function DailyHomework({
         }
       }
 
+      hasLiveInteractionRef.current = true;
       setT5Running(false);
       setT5MicStatus('idle');
       setT5Result({
@@ -514,17 +658,31 @@ export default function DailyHomework({
   };
 
   // --- Computed Scores for All 5 Tasks (0–100 each) ---
-  const t1Score = useMemo(() => calcQuizScore(hw.task1, t1Ans), [hw.task1, t1Ans]);
-  const t2Score = useMemo(() => calcQuizScore(hw.task2, t2Ans), [hw.task2, t2Ans]);
-  const t3Score = useMemo(() => calcQuizScore(hw.task3, t3Ans), [hw.task3, t3Ans]);
-  const t4Score = useMemo(() => {
+  const liveT1Score = useMemo(() => calcQuizScore(hw.task1, t1Ans), [hw.task1, t1Ans]);
+  const liveT2Score = useMemo(() => calcQuizScore(hw.task2, t2Ans), [hw.task2, t2Ans]);
+  const liveT3Score = useMemo(() => calcQuizScore(hw.task3, t3Ans), [hw.task3, t3Ans]);
+  const liveT4Score = useMemo(() => {
     if (!hw.task4.length) return null;
     const done = hw.task4.filter((item) => t4Scores[item.char] !== undefined);
     if (done.length < hw.task4.length) return null;
     const avg = done.reduce((sum, item) => sum + t4Scores[item.char], 0) / done.length;
     return Math.round(avg);
   }, [hw.task4, t4Scores]);
-  const t5Score = t5Result ? t5Result.score : null;
+  const liveT5Score = t5Result ? t5Result.score : null;
+
+  const t1Score = liveT1Score !== null ? liveT1Score : (importedScores.t1 ?? null);
+  const t2Score = liveT2Score !== null ? liveT2Score : (importedScores.t2 ?? null);
+  const t3Score = liveT3Score !== null ? liveT3Score : (importedScores.t3 ?? null);
+  const t4Score = liveT4Score !== null ? liveT4Score : (importedScores.t4 ?? null);
+  const t5Score = liveT5Score !== null ? liveT5Score : (importedScores.t5 ?? null);
+
+  const liveTaskScores = {
+    t1: liveT1Score,
+    t2: liveT2Score,
+    t3: liveT3Score,
+    t4: liveT4Score,
+    t5: liveT5Score,
+  };
 
   const taskScores = {
     t1: t1Score,
@@ -534,12 +692,102 @@ export default function DailyHomework({
     t5: t5Score,
   };
 
+  // Partial progress labels for in-progress tasks
+  const t1Solved = hw.task1.filter((it) => t1Ans[it.id]?.solved).length;
+  const t2Solved = hw.task2.filter((it) => t2Ans[it.id]?.solved).length;
+  const t3Solved = hw.task3.filter((it) => t3Ans[it.id]?.solved).length;
+  const t4Solved = hw.task4.filter((it) => t4Scores[it.char] !== undefined).length;
+  const partialLabels = {
+    t1: t1Solved > 0 && t1Solved < hw.task1.length ? `${t1Solved}/${hw.task1.length} 题` : null,
+    t2: t2Solved > 0 && t2Solved < hw.task2.length ? `${t2Solved}/${hw.task2.length} 题` : null,
+    t3: t3Solved > 0 && t3Solved < hw.task3.length ? `${t3Solved}/${hw.task3.length} 题` : null,
+    t4: t4Solved > 0 && t4Solved < hw.task4.length ? `${t4Solved}/${hw.task4.length} 字` : null,
+    t5: null,
+  };
+
   const completedTaskValues = Object.values(taskScores).filter((v) => v !== null);
   const completedCount = completedTaskValues.length;
   const overallScore =
     completedCount > 0
       ? Math.round(completedTaskValues.reduce((a, b) => a + b, 0) / completedCount)
       : null;
+
+  const buildTodayRecord = useCallback(() => {
+    const now = new Date();
+    return {
+      id: `hw-${Date.now()}`,
+      dateKey: todayKey,
+      variant,
+      timeLabel: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+      lessonIds: hw.lessonIds,
+      lessonNames: hw.lessonNames,
+      completedCount,
+      overallScore,
+      scores: {
+        t1: t1Score,
+        t2: t2Score,
+        t3: t3Score,
+        t4: t4Score,
+        t5: t5Score,
+      },
+      draftSnapshot: {
+        dateKey: todayKey,
+        selectedLessonIds,
+        variant,
+        activeTask,
+        t1Ans,
+        t2Ans,
+        t3Ans,
+        t4Idx,
+        t4Scores,
+        t5Result,
+        importedScores,
+      },
+    };
+  }, [
+    todayKey,
+    variant,
+    hw.lessonIds,
+    hw.lessonNames,
+    completedCount,
+    overallScore,
+    t1Score,
+    t2Score,
+    t3Score,
+    t4Score,
+    t5Score,
+    selectedLessonIds,
+    activeTask,
+    t1Ans,
+    t2Ans,
+    t3Ans,
+    t4Idx,
+    t4Scores,
+    t5Result,
+    importedScores,
+  ]);
+
+  // Automatically sync completed tasks to dailyRecords whenever the user completes a task live
+  useEffect(() => {
+    if (!hasLiveInteractionRef.current || completedCount === 0) return;
+    const sig = `${todayKey}|v${variant}|${t1Score}|${t2Score}|${t3Score}|${t4Score}|${t5Score}`;
+    if (sig === lastAutoSavedSigRef.current) return;
+    lastAutoSavedSigRef.current = sig;
+    onSaveDailyRecord(buildTodayRecord());
+    setSavedToast(`✓ 已自动保存进度（${completedCount}/5 项 · 均分 ${overallScore} 分）`);
+  }, [
+    todayKey,
+    variant,
+    completedCount,
+    overallScore,
+    t1Score,
+    t2Score,
+    t3Score,
+    t4Score,
+    t5Score,
+    buildTodayRecord,
+    onSaveDailyRecord,
+  ]);
 
   const handleToggleLessonScope = (lessonId) => {
     setSelectedLessonIds((prev) => {
@@ -590,26 +838,41 @@ export default function DailyHomework({
 
   const handleSaveTodayRecord = () => {
     if (completedCount === 0) return;
-    const now = new Date();
-    const record = {
-      id: `hw-${Date.now()}`,
-      dateKey: todayKey,
-      variant,
-      timeLabel: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-      lessonIds: hw.lessonIds,
-      lessonNames: hw.lessonNames,
-      completedCount,
-      overallScore,
-      scores: {
-        t1: t1Score,
-        t2: t2Score,
-        t3: t3Score,
-        t4: t4Score,
-        t5: t5Score,
-      },
+    lastAutoSavedSigRef.current = `${todayKey}|v${variant}|${t1Score}|${t2Score}|${t3Score}|${t4Score}|${t5Score}`;
+    onSaveDailyRecord(buildTodayRecord());
+    setSavedToast(`✓ 今日成绩已保存到打卡记录（${completedCount}/5 项 · 均分 ${overallScore} 分）！`);
+  };
+
+  const handleResumeRecord = (rec) => {
+    stopSpeaking();
+    stopT5Hardware();
+    const snap = rec.draftSnapshot || null;
+    const nextVariant = typeof rec.variant === 'number' ? rec.variant : 0;
+    const recIds = (snap?.selectedLessonIds || rec.lessonIds || []).filter((id) =>
+      Boolean(LESSONS_BY_ID[id])
+    );
+    const nextIds = recIds.length > 0 ? recIds : detectLearnedLessonIds(progressByLesson);
+    const nextScores = {
+      t1: rec.scores?.t1 ?? null,
+      t2: rec.scores?.t2 ?? null,
+      t3: rec.scores?.t3 ?? null,
+      t4: rec.scores?.t4 ?? null,
+      t5: rec.scores?.t5 ?? null,
     };
-    onSaveDailyRecord(record);
-    setSavedToast(`✓ 已保存今日成绩（总分 ${overallScore} 分）到打卡记录！`);
+    hasLiveInteractionRef.current = false;
+    lastAutoSavedSigRef.current = '';
+    setSelectedLessonIds(nextIds);
+    setVariant(nextVariant);
+    setT1Ans(snap?.t1Ans || {});
+    setT2Ans(snap?.t2Ans || {});
+    setT3Ans(snap?.t3Ans || {});
+    setT4Idx(typeof snap?.t4Idx === 'number' ? snap.t4Idx : 0);
+    setT4Scores(snap?.t4Scores || {});
+    setT5Result(snap?.t5Result || null);
+    setImportedScores(nextScores);
+    setActiveTask(firstUnfinishedTask(nextScores));
+    setActiveTab('today');
+    setSavedToast('✓ 已接着上次未完成的作业继续！');
   };
 
   // --- Parent Report Analytics (History Tab) ---
@@ -639,6 +902,7 @@ export default function DailyHomework({
   // --- Quiz Click Helpers ---
   const handlePickT1 = (item, opt) => {
     if (t1Ans[item.id]?.solved) return;
+    hasLiveInteractionRef.current = true;
     const isFirstTry = !t1Ans[item.id];
     const solved = Boolean(opt.isCorrect);
     setT1Ans((prev) => ({
@@ -666,6 +930,7 @@ export default function DailyHomework({
 
   const handlePickT2 = (q, optId) => {
     if (t2Ans[q.id]?.solved) return;
+    hasLiveInteractionRef.current = true;
     const isFirstTry = !t2Ans[q.id];
     const solved = optId === q.answer;
     setT2Ans((prev) => ({
@@ -694,6 +959,7 @@ export default function DailyHomework({
 
   const handlePickT3 = (q, pickedVal) => {
     if (t3Ans[q.id]?.solved) return;
+    hasLiveInteractionRef.current = true;
     const isFirstTry = !t3Ans[q.id];
     const solved = pickedVal === q.answer;
     setT3Ans((prev) => ({
@@ -721,17 +987,49 @@ export default function DailyHomework({
     }
   };
 
+  const renderRestoredBanner = (taskId, nextTaskId, nextLabel) => {
+    if (liveTaskScores[taskId] !== null || importedScores[taskId] === null || importedScores[taskId] === undefined) {
+      return null;
+    }
+    return (
+      <div
+        className="feedback-banner ok"
+        style={{
+          marginBottom: 14,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+        }}
+      >
+        <span>
+          ✓ 本项任务今天已完成并记录成绩（<strong>{importedScores[taskId]} / 100 分</strong>）！你可以直接进入下一项任务，也可以在下方重新练习刷新成绩。
+        </span>
+        {nextTaskId && (
+          <button
+            className="btn-primary"
+            style={{ padding: '6px 12px', fontSize: 12.5 }}
+            onClick={() => setActiveTask(nextTaskId)}
+          >
+            {nextLabel} <ArrowRight size={14} />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <section className="stage-panel" aria-label="每日小作业与成绩记录">
       {/* Daily Homework Hero */}
       <div className="daily-hero">
         <div>
-          <span className="unit-tag">📅 每日小作业 · {todayKey}</span>
+          <span className="unit-tag">📅 每日小作业 · {todayKey} · {appVersion}</span>
           <h1 className="daily-h1">每天 5 项小复习，轻松巩固学过的课文！</h1>
           <p className="daily-sub">
-            从已学课文中随机抽取「认字 · 词义 · 闯关 · 写字 · 朗读」5 项小任务，每项满分 100 分，家长和孩子随时查看成长曲线。
+            从已学课文中随机抽取「认字 · 词义 · 闯关 · 写字 · 朗读」5 项小任务，每项满分 100 分，答题进度会自动保存，刷新页面也能接着做。
             {showEnglish &&
-              ' — 5 bite-sized daily review tasks (100 pts each) with saved parent progress logs.'}
+              ' — 5 bite-sized daily review tasks (100 pts each) with auto-saved progress.'}
           </p>
         </div>
 
@@ -835,6 +1133,7 @@ export default function DailyHomework({
           <div className="daily-task-grid" role="tablist" aria-label="今日 5 项小作业">
             {TASK_META.map((m) => {
               const sc = taskScores[m.id];
+              const partial = partialLabels[m.id];
               const isAct = activeTask === m.id;
               return (
                 <button
@@ -851,7 +1150,7 @@ export default function DailyHomework({
                   <div className="daily-task-pill-top">
                     <span className="daily-task-num">任务 {m.num}</span>
                     <span className={`daily-score-badge ${scoreColorClass(sc)}`}>
-                      {sc !== null ? `${sc} 分` : '待完成'}
+                      {sc !== null ? `${sc} 分` : partial || '待完成'}
                     </span>
                   </div>
                   <div className="daily-task-name">{m.title}</div>
@@ -904,6 +1203,8 @@ export default function DailyHomework({
                   <span className="daily-big-score">{t1Score} / 100 分</span>
                 )}
               </div>
+
+              {renderRestoredBanner('t1', 't2', '进入任务 2：词义小测验')}
 
               <div className="quiz-list">
                 {hw.task1.map((item, idx) => {
@@ -989,6 +1290,8 @@ export default function DailyHomework({
                   <span className="daily-big-score">{t2Score} / 100 分</span>
                 )}
               </div>
+
+              {renderRestoredBanner('t2', 't3', '进入任务 3：趣味小游戏')}
 
               <div className="quiz-list">
                 {hw.task2.map((q, idx) => {
@@ -1086,6 +1389,8 @@ export default function DailyHomework({
                   <span className="daily-big-score">{t3Score} / 100 分</span>
                 )}
               </div>
+
+              {renderRestoredBanner('t3', 't4', '进入任务 4：田字格写字')}
 
               <div className="quiz-list">
                 {hw.task3.map((q, idx) => {
@@ -1205,6 +1510,8 @@ export default function DailyHomework({
                   <span className="daily-big-score">{t4Score} / 100 分</span>
                 )}
               </div>
+
+              {renderRestoredBanner('t4', 't5', '进入任务 5：限时朗读抽查')}
 
               <div className="char-selector-strip">
                 {hw.task4.map((item, idx) => {
@@ -1362,6 +1669,8 @@ export default function DailyHomework({
                   {formatClock(t5Running ? t5SecondsLeft : hw.task5.limitSeconds)}
                 </div>
               </div>
+
+              {renderRestoredBanner('t5', null, '')}
 
               {!t5Running ? (
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '12px 0 16px', flexWrap: 'wrap' }}>
@@ -1647,45 +1956,64 @@ export default function DailyHomework({
               </div>
             ) : (
               <div className="record-cards-list">
-                {dailyRecords.map((rec) => (
-                  <article key={rec.id} className="record-card">
-                    <div className="record-card-head">
-                      <div>
-                        <strong style={{ fontSize: 16, color: 'var(--ink-primary)' }}>
-                          📅 {rec.dateKey}
-                        </strong>
-                        <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginLeft: 8 }}>
-                          {rec.timeLabel} · 复习范围：{(rec.lessonNames || []).join('、')}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className={`daily-score-badge large ${scoreColorClass(rec.overallScore)}`}>
-                          总分 {rec.overallScore} / 100
-                        </span>
-                        <button
-                          className="btn-icon"
-                          style={{ width: 28, height: 28 }}
-                          title="删除此条记录"
-                          onClick={() => onDeleteDailyRecord(rec.id)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="record-pills-row">
-                      {TASK_META.map((m) => {
-                        const val = rec.scores?.[m.id];
-                        return (
-                          <span key={m.id} className={`record-task-chip ${scoreColorClass(val)}`}>
-                            {m.short}：{val !== null && val !== undefined ? `${val}分` : '未做'}
+                {dailyRecords.map((rec) => {
+                  const doneNum =
+                    rec.completedCount ??
+                    TASK_IDS.filter(
+                      (k) => rec.scores?.[k] !== null && rec.scores?.[k] !== undefined
+                    ).length;
+                  const canResume = rec.dateKey === todayKey && doneNum < 5;
+                  return (
+                    <article key={rec.id} className="record-card">
+                      <div className="record-card-head">
+                        <div>
+                          <strong style={{ fontSize: 16, color: 'var(--ink-primary)' }}>
+                            📅 {rec.dateKey}
+                          </strong>
+                          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginLeft: 8 }}>
+                            {rec.timeLabel} · 已完成 {doneNum}/5 项 · 复习范围：{(rec.lessonNames || []).slice(0, 4).join('、')}
+                            {(rec.lessonNames || []).length > 4 ? ` 等 ${rec.lessonNames.length} 课` : ''}
                           </span>
-                        );
-                      })}
-                    </div>
-                  </article>
-                ))}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {canResume && (
+                            <button
+                              id="resume-daily-record-btn"
+                              className="btn-primary"
+                              style={{ padding: '5px 12px', fontSize: 12.5 }}
+                              onClick={() => handleResumeRecord(rec)}
+                            >
+                              ▶ 继续完成
+                            </button>
+                          )}
+                          <span className={`daily-score-badge large ${scoreColorClass(rec.overallScore)}`}>
+                            均分 {rec.overallScore} / 100
+                          </span>
+                          <button
+                            className="btn-icon"
+                            style={{ width: 28, height: 28 }}
+                            title="删除此条记录"
+                            onClick={() => onDeleteDailyRecord(rec.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="record-pills-row">
+                        {TASK_META.map((m) => {
+                          const val = rec.scores?.[m.id];
+                          return (
+                            <span key={m.id} className={`record-task-chip ${scoreColorClass(val)}`}>
+                              {m.short}：{val !== null && val !== undefined ? `${val}分` : '未做'}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>

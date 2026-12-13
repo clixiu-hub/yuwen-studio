@@ -23,6 +23,41 @@ import { stopSpeaking } from './utils/speech';
 
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
+const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
+export const APP_VERSION = 'v15';
+
+function parseHashRoute() {
+  try {
+    const hash = (window.location.hash || '').replace(/^#/, '');
+    if (hash === 'daily') {
+      return { view: 'daily', lessonId: null };
+    }
+    if (hash.startsWith('lesson-')) {
+      const lid = hash.slice('lesson-'.length);
+      if (LESSONS_BY_ID[lid]) {
+        return { view: 'lesson', lessonId: lid };
+      }
+    }
+  } catch {
+    // Ignore hash parse errors
+  }
+  return { view: 'index', lessonId: null };
+}
+
+function setHashRoute(view, lessonId = null) {
+  try {
+    const targetHash =
+      view === 'daily'
+        ? '#daily'
+        : view === 'lesson' && lessonId
+          ? `#lesson-${lessonId}`
+          : '';
+    const nextUrl = `${window.location.pathname}${window.location.search}${targetHash}`;
+    window.history.replaceState(null, '', nextUrl);
+  } catch {
+    // Ignore history API errors in restricted contexts
+  }
+}
 
 function emptyLessonProgress() {
   return {
@@ -39,11 +74,68 @@ function emptyLessonProgress() {
   };
 }
 
+function loadMirrorDraft() {
+  try {
+    const raw = localStorage.getItem(DAILY_DRAFT_MIRROR_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function dedupeDailyRecords(records) {
+  if (!Array.isArray(records) || records.length <= 1) return records || [];
+  const byKey = new Map();
+  // Records are stored newest-first; iterate oldest-first to merge scores cleanly
+  for (const rec of records.slice().reverse()) {
+    if (!rec || !rec.dateKey) continue;
+    const key = `${rec.dateKey}|v${rec.variant ?? 0}`;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, { ...rec, variant: rec.variant ?? 0 });
+    } else {
+      const mergedScores = { ...(prev.scores || {}) };
+      for (const k of ['t1', 't2', 't3', 't4', 't5']) {
+        const val = rec.scores?.[k];
+        if (val !== null && val !== undefined) mergedScores[k] = val;
+      }
+      const doneVals = Object.values(mergedScores).filter((v) => v !== null && v !== undefined);
+      const completedCount = doneVals.length;
+      const overallScore =
+        completedCount > 0
+          ? Math.round(doneVals.reduce((a, b) => a + b, 0) / completedCount)
+          : rec.overallScore;
+      byKey.set(key, {
+        ...prev,
+        ...rec,
+        id: prev.id,
+        variant: rec.variant ?? 0,
+        scores: mergedScores,
+        completedCount,
+        overallScore,
+        draftSnapshot: rec.draftSnapshot || prev.draftSnapshot,
+      });
+    }
+  }
+  return Array.from(byKey.values()).reverse();
+}
+
 function loadInitialStore() {
+  const mirrorDraft = loadMirrorDraft();
   try {
     const raw = localStorage.getItem(MULTI_STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      const storeDraft = parsed.dailyDraft || null;
+      let bestDraft = storeDraft;
+      if (mirrorDraft && (!storeDraft || (mirrorDraft.updatedAt || 0) >= (storeDraft.updatedAt || 0))) {
+        bestDraft = mirrorDraft;
+      }
+      return {
+        ...parsed,
+        dailyRecords: dedupeDailyRecords(parsed.dailyRecords || []),
+        dailyDraft: bestDraft,
+      };
     }
     // Seamlessly migrate existing Lesson 1 progress so the user loses nothing
     const legacyRaw = localStorage.getItem(LEGACY_L1_KEY);
@@ -53,6 +145,7 @@ function loadInitialStore() {
         showEnglish: legacy.showEnglish ?? true,
         savedWords: legacy.savedWords || [],
         dailyRecords: [],
+        dailyDraft: mirrorDraft,
         progressByLesson: {
           'g3s1-l1': {
             ...emptyLessonProgress(),
@@ -75,16 +168,18 @@ function loadInitialStore() {
     showEnglish: true,
     savedWords: [],
     dailyRecords: [],
+    dailyDraft: mirrorDraft,
     progressByLesson: {},
   };
 }
 
 export default function App() {
   const initial = loadInitialStore();
+  const initialRoute = parseHashRoute();
 
   // 'index' | 'daily' | 'lesson'
-  const [activeView, setActiveView] = useState('index');
-  const [activeLessonId, setActiveLessonId] = useState(null);
+  const [activeView, setActiveView] = useState(initialRoute.view);
+  const [activeLessonId, setActiveLessonId] = useState(initialRoute.lessonId);
   const [activeStage, setActiveStage] = useState('warmup');
   const [showEnglish, setShowEnglish] = useState(initial.showEnglish ?? true);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -92,6 +187,17 @@ export default function App() {
   const [savedWords, setSavedWords] = useState(initial.savedWords || []);
   const [progressByLesson, setProgressByLesson] = useState(initial.progressByLesson || {});
   const [dailyRecords, setDailyRecords] = useState(initial.dailyRecords || []);
+  const [dailyDraft, setDailyDraft] = useState(initial.dailyDraft || null);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const route = parseHashRoute();
+      setActiveView(route.view);
+      setActiveLessonId(route.lessonId);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   useEffect(() => {
     try {
@@ -102,12 +208,13 @@ export default function App() {
           savedWords,
           progressByLesson,
           dailyRecords,
+          dailyDraft,
         })
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [showEnglish, savedWords, progressByLesson, dailyRecords]);
+  }, [showEnglish, savedWords, progressByLesson, dailyRecords, dailyDraft]);
 
   const activeLesson =
     activeView === 'lesson' && activeLessonId ? LESSONS_BY_ID[activeLessonId] : null;
@@ -128,32 +235,78 @@ export default function App() {
     setActiveLessonId(lessonId);
     setActiveView('lesson');
     setActiveStage('warmup');
+    setHashRoute('lesson', lessonId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const handleGoHome = useCallback(() => {
     stopSpeaking();
     setActiveView('index');
+    setHashRoute('index');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const handleOpenDaily = useCallback(() => {
     stopSpeaking();
     setActiveView('daily');
+    setHashRoute('daily');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleUpdateDailyDraft = useCallback((nextDraft) => {
+    const stamped = nextDraft ? { ...nextDraft, updatedAt: Date.now() } : null;
+    try {
+      if (stamped) {
+        localStorage.setItem(DAILY_DRAFT_MIRROR_KEY, JSON.stringify(stamped));
+      } else {
+        localStorage.removeItem(DAILY_DRAFT_MIRROR_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+    setDailyDraft(stamped);
   }, []);
 
   const handleSaveDailyRecord = useCallback((record) => {
     setDailyRecords((prev) => {
-      const idx = prev.findIndex(
-        (r) => r.dateKey === record.dateKey && (r.variant ?? 0) === (record.variant ?? 0)
+      const targetVariant = record.variant ?? 0;
+      const matching = prev.filter(
+        (r) => r.dateKey === record.dateKey && (r.variant ?? 0) === targetVariant
       );
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...record, id: prev[idx].id };
-        return next;
+      const others = prev.filter(
+        (r) => !(r.dateKey === record.dateKey && (r.variant ?? 0) === targetVariant)
+      );
+
+      // Merge any existing records for the same (dateKey, variant) so duplicates collapse cleanly
+      const mergedScores = { t1: null, t2: null, t3: null, t4: null, t5: null };
+      for (const oldRec of matching.slice().reverse()) {
+        for (const k of ['t1', 't2', 't3', 't4', 't5']) {
+          const val = oldRec?.scores?.[k];
+          if (val !== null && val !== undefined) mergedScores[k] = val;
+        }
       }
-      return [record, ...prev];
+      for (const k of ['t1', 't2', 't3', 't4', 't5']) {
+        const val = record?.scores?.[k];
+        if (val !== null && val !== undefined) mergedScores[k] = val;
+      }
+
+      const doneVals = Object.values(mergedScores).filter((v) => v !== null && v !== undefined);
+      const mergedCompletedCount = doneVals.length;
+      const mergedOverallScore =
+        mergedCompletedCount > 0
+          ? Math.round(doneVals.reduce((a, b) => a + b, 0) / mergedCompletedCount)
+          : record.overallScore;
+
+      const mergedRecord = {
+        ...record,
+        id: matching[0]?.id || record.id,
+        variant: targetVariant,
+        scores: mergedScores,
+        completedCount: mergedCompletedCount,
+        overallScore: mergedOverallScore,
+      };
+
+      return [mergedRecord, ...others];
     });
   }, []);
 
@@ -374,7 +527,7 @@ export default function App() {
             </div>
             <div>
               <div className="brand-title">小蜜蜂语文书屋</div>
-              <div className="brand-sub">Bumble Bee Chinese Studio · 语文三年级上册</div>
+              <div className="brand-sub">Bumble Bee Chinese Studio · 语文三年级上册 · {APP_VERSION}</div>
             </div>
           </div>
 
@@ -441,6 +594,9 @@ export default function App() {
             showEnglish={showEnglish}
             progressByLesson={progressByLesson}
             dailyRecords={dailyRecords}
+            dailyDraft={dailyDraft}
+            appVersion={APP_VERSION}
+            onUpdateDailyDraft={handleUpdateDailyDraft}
             onSaveDailyRecord={handleSaveDailyRecord}
             onDeleteDailyRecord={handleDeleteDailyRecord}
             onAutoSaveWords={handleAutoSaveWords}
