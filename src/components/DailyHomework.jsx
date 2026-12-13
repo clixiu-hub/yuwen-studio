@@ -1,0 +1,1544 @@
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import HanziWriter from 'hanzi-writer';
+import {
+  CalendarCheck,
+  BarChart3,
+  Shuffle,
+  Volume2,
+  Check,
+  CheckCircle2,
+  Mic,
+  Timer,
+  RotateCcw,
+  Eye,
+  PenTool,
+  HelpCircle,
+  Trophy,
+  Trash2,
+  Sparkles,
+  ArrowRight,
+} from 'lucide-react';
+import { LESSONS_BY_ID, READY_LESSON_IDS } from '../data/lessonsIndex';
+import { ALL_HANZI_DATA } from '../data/hanziRegistry';
+import {
+  generateDailyHomework,
+  getTodayKey,
+  detectLearnedLessonIds,
+} from '../utils/dailyHomeworkGen';
+import { playAudioKey, stopSpeaking, speakChinese } from '../utils/speech';
+import {
+  alignSpokenToTarget,
+  extractHanzi,
+  pickBestAlternative,
+} from '../utils/readingAlign';
+
+const TASK_META = [
+  { id: 't1', num: '1', short: '认字', title: '认字听音关', desc: '看生字选正确拼音与词语' },
+  { id: 't2', num: '2', short: '词义', title: '词义小测验', desc: '为学过的重点词选正确解释' },
+  { id: 't3', num: '3', short: '闯关', title: '趣味小游戏', desc: '随机抽取火眼金睛与品读妙句' },
+  { id: 't4', num: '4', short: '写字', title: '田字格写字', desc: '随机抽查 3 个生字笔顺书写' },
+  { id: 't5', num: '5', short: '朗读', title: '限时朗读抽查', desc: '红绿逐字追踪，真实打分' },
+];
+
+function formatClock(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function calcQuizScore(items, answersMap) {
+  if (!items.length) return null;
+  const solvedCount = items.filter((it) => answersMap[it.id]?.solved).length;
+  if (solvedCount < items.length) return null;
+  const pts = items.reduce((sum, it) => {
+    const rec = answersMap[it.id];
+    if (!rec?.solved) return sum;
+    return sum + (rec.firstRight ? 1 : 0.5);
+  }, 0);
+  return Math.round((pts / items.length) * 100);
+}
+
+function scoreColorClass(score) {
+  if (score === null || score === undefined) return 'pending';
+  if (score >= 90) return 'great';
+  if (score >= 75) return 'good';
+  return 'practice';
+}
+
+export default function DailyHomework({
+  showEnglish,
+  progressByLesson,
+  dailyRecords,
+  onSaveDailyRecord,
+  onDeleteDailyRecord,
+  onBackToIndex,
+}) {
+  const todayKey = getTodayKey();
+  const [activeTab, setActiveTab] = useState('today'); // 'today' | 'history'
+  const [activeTask, setActiveTask] = useState('t1');
+
+  // Learned lessons selection (defaults to lessons with any recorded progress, or Lesson 1)
+  const [selectedLessonIds, setSelectedLessonIds] = useState(() =>
+    detectLearnedLessonIds(progressByLesson)
+  );
+  const [variant, setVariant] = useState(0);
+  const [savedToast, setSavedToast] = useState('');
+
+  const hw = useMemo(
+    () =>
+      generateDailyHomework({
+        lessonIds: selectedLessonIds,
+        dateKey: todayKey,
+        variant,
+      }),
+    [selectedLessonIds, todayKey, variant]
+  );
+
+  // --- Task 1, 2, 3 answer states: { [itemId]: { picked, solved, firstRight } } ---
+  const [t1Ans, setT1Ans] = useState({});
+  const [t2Ans, setT2Ans] = useState({});
+  const [t3Ans, setT3Ans] = useState({});
+
+  // --- Task 4: Tianzige Writing (3 chars) ---
+  const [t4Idx, setT4Idx] = useState(0);
+  const [t4ShowOutline, setT4ShowOutline] = useState(true);
+  const [t4Scores, setT4Scores] = useState({}); // { [char]: score0to100 }
+  const [t4Status, setT4Status] = useState('请在田字格内按正确笔顺写出这个字！');
+  const svgHostRef = useRef(null);
+  const writerRef = useRef(null);
+
+  // --- Task 5: Timed Reading Aloud (1 paragraph / poem) ---
+  const [t5Running, setT5Running] = useState(false);
+  const [t5SecondsLeft, setT5SecondsLeft] = useState(hw.task5?.limitSeconds || 60);
+  const [t5MicStatus, setT5MicStatus] = useState('idle');
+  const [t5Transcript, setT5Transcript] = useState('');
+  const [t5CharMarks, setT5CharMarks] = useState({});
+  const [t5SentResets, setT5SentResets] = useState({});
+  const [t5Result, setT5Result] = useState(null);
+
+  const t5TimerRef = useRef(null);
+  const t5RecRef = useRef(null);
+  const t5RunningRef = useRef(false);
+  const t5StartedAtRef = useRef(null);
+  const t5LimitRef = useRef(hw.task5?.limitSeconds || 60);
+  const t5CommittedRef = useRef('');
+  const t5LatestTranscriptRef = useRef('');
+  const t5LatestMarksRef = useRef({});
+  const t5LatestResetsRef = useRef({});
+
+  const stopT5Hardware = useCallback(() => {
+    t5RunningRef.current = false;
+    if (t5TimerRef.current) {
+      clearInterval(t5TimerRef.current);
+      t5TimerRef.current = null;
+    }
+    if (t5RecRef.current) {
+      try {
+        t5RecRef.current.onend = null;
+        t5RecRef.current.onresult = null;
+        t5RecRef.current.onerror = null;
+        t5RecRef.current.stop();
+      } catch {
+        // Ignore cleanup errors
+      }
+      t5RecRef.current = null;
+    }
+  }, []);
+
+  // Reset task answers cleanly when homework set changes (lessons toggled or reshuffled)
+  const resetHomeworkState = useCallback(
+    (nextLimit) => {
+      stopSpeaking();
+      stopT5Hardware();
+      setT1Ans({});
+      setT2Ans({});
+      setT3Ans({});
+      setT4Idx(0);
+      setT4Scores({});
+      setT4Status('请在田字格内按正确笔顺写出这个字！');
+      setT5Running(false);
+      setT5SecondsLeft(nextLimit || 60);
+      setT5MicStatus('idle');
+      setT5Transcript('');
+      setT5CharMarks({});
+      setT5SentResets({});
+      setT5Result(null);
+      t5LatestTranscriptRef.current = '';
+      t5LatestMarksRef.current = {};
+      t5LatestResetsRef.current = {};
+      setSavedToast('');
+    },
+    [stopT5Hardware]
+  );
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+      stopT5Hardware();
+    };
+  }, [stopT5Hardware]);
+
+  // --- Task 4 HanziWriter Effect ---
+  const activeWriteItem = hw.task4[t4Idx];
+  useEffect(() => {
+    if (activeTab !== 'today' || activeTask !== 't4' || !svgHostRef.current || !activeWriteItem) {
+      return;
+    }
+    svgHostRef.current.innerHTML = '';
+    setT4Status(
+      t4ShowOutline
+        ? `描红模式：请按笔顺写出“${activeWriteItem.char}”（${activeWriteItem.word}）！`
+        : `听写模式：请默写出“${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})”！`
+    );
+
+    const writer = HanziWriter.create(svgHostRef.current, activeWriteItem.char, {
+      width: 240,
+      height: 240,
+      padding: 16,
+      showOutline: t4ShowOutline,
+      showCharacter: false,
+      strokeColor: '#1f2a24',
+      radicalColor: '#2b6751',
+      outlineColor: '#d9d0c1',
+      drawingColor: '#2b6751',
+      drawingWidth: 16,
+      showHintAfterMisses: 2,
+      highlightOnComplete: true,
+      charDataLoader: (char, onComplete, onError) => {
+        const localData = ALL_HANZI_DATA[char];
+        if (localData) onComplete(localData);
+        else onError?.(new Error(`Missing stroke data for ${char}`));
+      },
+    });
+    writerRef.current = writer;
+
+    writer.quiz({
+      onMistake: () => {
+        setT4Status('这一笔有点偏差，再试试（错两次会自动提示笔顺）！');
+      },
+      onCorrectStroke: (data) => {
+        setT4Status(`写得真稳！已完成 ${data.strokeNum + 1} 笔，还剩 ${data.strokesRemaining} 笔。`);
+      },
+      onComplete: (summary) => {
+        const m = summary.totalMistakes;
+        const charScore = m <= 1 ? 100 : m <= 3 ? 90 : m <= 6 ? 80 : 70;
+        setT4Scores((prev) => ({
+          ...prev,
+          [activeWriteItem.char]: Math.max(prev[activeWriteItem.char] || 0, charScore),
+        }));
+        setT4Status(
+          m === 0
+            ? `满分 100 分！“${activeWriteItem.char}”零失误一气呵成！`
+            : `完成啦！失误 ${m} 次，本字得分 ${charScore} 分！`
+        );
+        playAudioKey(activeWriteItem.audioKey, {
+          fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
+        });
+      },
+    });
+
+    return () => {
+      writerRef.current = null;
+    };
+  }, [activeTab, activeTask, activeWriteItem, t4ShowOutline]);
+
+  // --- Task 5 Tracking Helper ---
+  const computeT5Tracking = useCallback((task5Data, transcript, charMarks, sentResets = {}) => {
+    const sents = task5Data?.para?.sentences || [];
+    const fullText = sents.map((s) => s.text).join('');
+    const targetHanzi = extractHanzi(fullText);
+    const total = targetHanzi.length;
+    const micAlign = transcript ? alignSpokenToTarget(fullText, transcript) : null;
+
+    const sentMeta = [];
+    let runningOffset = 0;
+    for (const s of sents) {
+      const sHz = extractHanzi(s.text);
+      const resetAt = sentResets[s.id];
+      const reAlign =
+        resetAt !== undefined && transcript && transcript.length > resetAt
+          ? alignSpokenToTarget(s.text, transcript.slice(resetAt))
+          : null;
+      sentMeta.push({
+        id: s.id,
+        start: runningOffset,
+        end: runningOffset + sHz.length - 1,
+        hasReset: resetAt !== undefined,
+        reAlign,
+      });
+      runningOffset += sHz.length;
+    }
+
+    const statuses = new Array(total).fill(null);
+    let okCount = 0;
+    let errCount = 0;
+    let usedMic = Boolean(micAlign && micAlign.okSet.size + micAlign.errSet.size > 0);
+    const missedChars = [];
+
+    let metaIdx = 0;
+    for (let i = 0; i < total; i += 1) {
+      while (metaIdx < sentMeta.length - 1 && i > sentMeta[metaIdx].end) {
+        metaIdx += 1;
+      }
+      const meta = sentMeta[metaIdx];
+      let st = null;
+      if (meta?.hasReset) {
+        if (meta.reAlign) {
+          const localIdx = i - meta.start;
+          if (meta.reAlign.okSet.has(localIdx)) {
+            st = 'ok';
+            usedMic = true;
+          } else if (meta.reAlign.errSet.has(localIdx)) {
+            st = 'err';
+            usedMic = true;
+          }
+        }
+      } else if (micAlign) {
+        if (micAlign.okSet.has(i)) st = 'ok';
+        else if (micAlign.errSet.has(i)) st = 'err';
+      }
+      if (charMarks[i]) st = charMarks[i];
+      statuses[i] = st;
+      if (st === 'ok') okCount += 1;
+      else if (st === 'err') {
+        errCount += 1;
+        const ch = targetHanzi[i];
+        if (!missedChars.includes(ch)) missedChars.push(ch);
+      }
+    }
+
+    let cursorIdx = -1;
+    for (let i = 0; i < total; i += 1) {
+      if (statuses[i] === null) {
+        cursorIdx = i;
+        break;
+      }
+    }
+
+    return {
+      sents,
+      total,
+      statuses,
+      okCount,
+      errCount,
+      unreadCount: total - okCount - errCount,
+      cursorIdx,
+      missedChars,
+      usedMic,
+    };
+  }, []);
+
+  const t5Tracking = useMemo(
+    () => computeT5Tracking(hw.task5, t5Transcript, t5CharMarks, t5SentResets),
+    [computeT5Tracking, hw.task5, t5Transcript, t5CharMarks, t5SentResets]
+  );
+
+  const finishT5 = useCallback(
+    (ranOutOfTime) => {
+      stopT5Hardware();
+      const track = computeT5Tracking(
+        hw.task5,
+        t5LatestTranscriptRef.current,
+        t5LatestMarksRef.current,
+        t5LatestResetsRef.current
+      );
+      const elapsed = ranOutOfTime
+        ? t5LimitRef.current
+        : Math.max(1, Math.round((Date.now() - (t5StartedAtRef.current || Date.now())) / 1000));
+      const attempted = track.okCount + track.errCount;
+      const completionRatio = track.total > 0 ? attempted / track.total : 0;
+      const accuracyCoverage = track.total > 0 ? Math.round((track.okCount / track.total) * 85) : 0;
+      const paceMax = ranOutOfTime ? 8 : 15;
+      const paceScore = attempted > 0 ? Math.round(paceMax * completionRatio) : 0;
+      const score = Math.max(0, Math.min(100, accuracyCoverage + paceScore));
+
+      setT5Running(false);
+      setT5MicStatus('idle');
+      setT5Result({
+        score,
+        okCount: track.okCount,
+        errCount: track.errCount,
+        unreadCount: track.unreadCount,
+        totalChars: track.total,
+        missedChars: track.missedChars.slice(0, 12),
+        elapsed,
+        attempted,
+      });
+    },
+    [computeT5Tracking, hw.task5, stopT5Hardware]
+  );
+
+  const startT5 = () => {
+    stopSpeaking();
+    stopT5Hardware();
+    const limit = hw.task5?.limitSeconds || 60;
+    t5LimitRef.current = limit;
+    t5StartedAtRef.current = Date.now();
+    t5CommittedRef.current = '';
+    t5LatestTranscriptRef.current = '';
+    t5LatestMarksRef.current = {};
+    t5LatestResetsRef.current = {};
+    t5RunningRef.current = true;
+
+    setT5SecondsLeft(limit);
+    setT5Running(true);
+    setT5Result(null);
+    setT5Transcript('');
+    setT5CharMarks({});
+    setT5SentResets({});
+    setT5MicStatus('idle');
+
+    const sessionTargetHanzi = extractHanzi(
+      (hw.task5?.para?.sentences || []).map((s) => s.text).join('')
+    );
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      const startLoop = () => {
+        if (!t5RunningRef.current) return;
+        try {
+          const rec = new SR();
+          rec.lang = 'zh-CN';
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.maxAlternatives = 5;
+          let segFull = '';
+
+          rec.onstart = () => {
+            if (t5RunningRef.current) setT5MicStatus('listening');
+          };
+          rec.onresult = (ev) => {
+            if (!t5RunningRef.current) return;
+            let fin = '';
+            let inter = '';
+            for (let i = 0; i < ev.results.length; i += 1) {
+              const piece = pickBestAlternative(ev.results[i], sessionTargetHanzi);
+              if (ev.results[i].isFinal) fin += piece;
+              else inter += piece;
+            }
+            segFull = fin + inter;
+            const combined = t5CommittedRef.current + segFull;
+            t5LatestTranscriptRef.current = combined;
+            setT5Transcript(combined);
+          };
+          rec.onerror = (ev) => {
+            const err = ev?.error || 'blocked';
+            if (err === 'no-speech' || err === 'aborted') return;
+            setT5MicStatus('blocked');
+          };
+          rec.onend = () => {
+            t5CommittedRef.current += segFull;
+            segFull = '';
+            if (t5RunningRef.current) {
+              setTimeout(() => {
+                if (t5RunningRef.current) startLoop();
+              }, 10);
+            }
+          };
+          t5RecRef.current = rec;
+          rec.start();
+        } catch {
+          setT5MicStatus('blocked');
+        }
+      };
+      startLoop();
+    } else {
+      setT5MicStatus('unsupported');
+    }
+
+    t5TimerRef.current = setInterval(() => {
+      if (!t5RunningRef.current) return;
+      const elapsed = Math.floor((Date.now() - t5StartedAtRef.current) / 1000);
+      const left = Math.max(0, t5LimitRef.current - elapsed);
+      setT5SecondsLeft(left);
+      if (left <= 0) finishT5(true);
+    }, 250);
+  };
+
+  // --- Computed Scores for All 5 Tasks (0–100 each) ---
+  const t1Score = useMemo(() => calcQuizScore(hw.task1, t1Ans), [hw.task1, t1Ans]);
+  const t2Score = useMemo(() => calcQuizScore(hw.task2, t2Ans), [hw.task2, t2Ans]);
+  const t3Score = useMemo(() => calcQuizScore(hw.task3, t3Ans), [hw.task3, t3Ans]);
+  const t4Score = useMemo(() => {
+    if (!hw.task4.length) return null;
+    const done = hw.task4.filter((item) => t4Scores[item.char] !== undefined);
+    if (done.length < hw.task4.length) return null;
+    const avg = done.reduce((sum, item) => sum + t4Scores[item.char], 0) / done.length;
+    return Math.round(avg);
+  }, [hw.task4, t4Scores]);
+  const t5Score = t5Result ? t5Result.score : null;
+
+  const taskScores = {
+    t1: t1Score,
+    t2: t2Score,
+    t3: t3Score,
+    t4: t4Score,
+    t5: t5Score,
+  };
+
+  const completedTaskValues = Object.values(taskScores).filter((v) => v !== null);
+  const completedCount = completedTaskValues.length;
+  const overallScore =
+    completedCount > 0
+      ? Math.round(completedTaskValues.reduce((a, b) => a + b, 0) / completedCount)
+      : null;
+
+  const handleToggleLessonScope = (lessonId) => {
+    setSelectedLessonIds((prev) => {
+      const exists = prev.includes(lessonId);
+      if (exists && prev.length === 1) return prev; // Always keep at least 1 lesson
+      const next = exists ? prev.filter((id) => id !== lessonId) : [...prev, lessonId];
+      const nextHw = generateDailyHomework({ lessonIds: next, dateKey: todayKey, variant });
+      resetHomeworkState(nextHw.task5?.limitSeconds);
+      return next;
+    });
+  };
+
+  const handleReshuffle = () => {
+    const nextVariant = variant + 1;
+    setVariant(nextVariant);
+    const nextHw = generateDailyHomework({
+      lessonIds: selectedLessonIds,
+      dateKey: todayKey,
+      variant: nextVariant,
+    });
+    resetHomeworkState(nextHw.task5?.limitSeconds);
+  };
+
+  const handleSaveTodayRecord = () => {
+    if (completedCount === 0) return;
+    const now = new Date();
+    const record = {
+      id: `hw-${Date.now()}`,
+      dateKey: todayKey,
+      timeLabel: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+      lessonIds: hw.lessonIds,
+      lessonNames: hw.lessonNames,
+      completedCount,
+      overallScore,
+      scores: {
+        t1: t1Score,
+        t2: t2Score,
+        t3: t3Score,
+        t4: t4Score,
+        t5: t5Score,
+      },
+    };
+    onSaveDailyRecord(record);
+    setSavedToast(`✓ 已保存今日成绩（总分 ${overallScore} 分）到打卡记录！`);
+  };
+
+  // --- Parent Report Analytics (History Tab) ---
+  const historyStats = useMemo(() => {
+    const list = dailyRecords || [];
+    const uniqueDays = new Set(list.map((r) => r.dateKey)).size;
+    const avgOverall =
+      list.length > 0
+        ? Math.round(list.reduce((s, r) => s + (r.overallScore || 0), 0) / list.length)
+        : null;
+
+    const perSkill = TASK_META.map((m) => {
+      const vals = list
+        .map((r) => r.scores?.[m.id])
+        .filter((v) => v !== null && v !== undefined);
+      const avg = vals.length > 0 ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+      return { ...m, avg, count: vals.length };
+    });
+
+    const ranked = perSkill.filter((s) => s.avg !== null).sort((a, b) => b.avg - a.avg);
+    const strongest = ranked[0] || null;
+    const focusNext = ranked.length > 1 ? ranked[ranked.length - 1] : null;
+
+    return { totalRuns: list.length, uniqueDays, avgOverall, perSkill, strongest, focusNext };
+  }, [dailyRecords]);
+
+  // --- Quiz Click Helpers ---
+  const handlePickT1 = (item, opt) => {
+    if (t1Ans[item.id]?.solved) return;
+    const isFirstTry = !t1Ans[item.id];
+    const solved = Boolean(opt.isCorrect);
+    setT1Ans((prev) => ({
+      ...prev,
+      [item.id]: {
+        picked: opt.id,
+        solved,
+        firstRight: prev[item.id] ? prev[item.id].firstRight : solved && isFirstTry,
+      },
+    }));
+    if (solved) {
+      playAudioKey(item.audioKey, { fallbackText: `${item.char}，${item.word}` });
+    }
+  };
+
+  const handlePickT2 = (q, optId) => {
+    if (t2Ans[q.id]?.solved) return;
+    const isFirstTry = !t2Ans[q.id];
+    const solved = optId === q.answer;
+    setT2Ans((prev) => ({
+      ...prev,
+      [q.id]: {
+        picked: optId,
+        solved,
+        firstRight: prev[q.id] ? prev[q.id].firstRight : solved && isFirstTry,
+      },
+    }));
+    if (solved) {
+      playAudioKey(q.audioKey, { fallbackText: q.word });
+    }
+  };
+
+  const handlePickT3 = (q, pickedVal) => {
+    if (t3Ans[q.id]?.solved) return;
+    const isFirstTry = !t3Ans[q.id];
+    const solved = pickedVal === q.answer;
+    setT3Ans((prev) => ({
+      ...prev,
+      [q.id]: {
+        picked: pickedVal,
+        solved,
+        firstRight: prev[q.id] ? prev[q.id].firstRight : solved && isFirstTry,
+      },
+    }));
+    if (solved && q.kind === 'lookAlike') {
+      playAudioKey(q.audioKey, {
+        fallbackText: `${q.sentenceBefore}${q.answer}${q.sentenceAfter}`,
+      });
+    }
+  };
+
+  return (
+    <section className="stage-panel" aria-label="每日小作业与成绩记录">
+      {/* Daily Homework Hero */}
+      <div className="daily-hero">
+        <div>
+          <span className="unit-tag">📅 每日小作业 · {todayKey}</span>
+          <h1 className="daily-h1">每天 5 项小复习，轻松巩固学过的课文！</h1>
+          <p className="daily-sub">
+            从已学课文中随机抽取「认字 · 词义 · 闯关 · 写字 · 朗读」5 项小任务，每项满分 100 分，家长和孩子随时查看成长曲线。
+            {showEnglish &&
+              ' — 5 bite-sized daily review tasks (100 pts each) with saved parent progress logs.'}
+          </p>
+        </div>
+
+        <div className="daily-tab-switch">
+          <button
+            id="daily-tab-today"
+            className={activeTab === 'today' ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => setActiveTab('today')}
+          >
+            <CalendarCheck size={16} /> 今日 5 项小作业
+          </button>
+          <button
+            id="daily-tab-history"
+            className={activeTab === 'history' ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => setActiveTab('history')}
+          >
+            <BarChart3 size={16} /> 每日打卡记录 ({dailyRecords.length})
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'today' ? (
+        <>
+          {/* Learned Lessons Picker + Reshuffle */}
+          <div className="daily-scope-bar">
+            <div className="chip-row" style={{ alignItems: 'center' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
+                复习范围（勾选已学课文）：
+              </span>
+              {READY_LESSON_IDS.map((id) => {
+                const L = LESSONS_BY_ID[id];
+                const checked = selectedLessonIds.includes(id);
+                return (
+                  <button
+                    key={id}
+                    id={`daily-scope-${id}`}
+                    className={`select-chip ${checked ? 'active' : ''}`}
+                    onClick={() => handleToggleLessonScope(id)}
+                  >
+                    {checked ? '✓ ' : ''}第{L.lessonNumber}课《{L.title}》
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              id="daily-reshuffle-btn"
+              className="btn-secondary"
+              style={{ padding: '6px 13px', fontSize: 12.5 }}
+              onClick={handleReshuffle}
+            >
+              <Shuffle size={14} /> 换一套新题
+            </button>
+          </div>
+
+          {/* 5-Task Scoreboard & Navigation */}
+          <div className="daily-task-grid" role="tablist" aria-label="今日 5 项小作业">
+            {TASK_META.map((m) => {
+              const sc = taskScores[m.id];
+              const isAct = activeTask === m.id;
+              return (
+                <button
+                  key={m.id}
+                  id={`daily-task-tab-${m.id}`}
+                  role="tab"
+                  aria-selected={isAct}
+                  className={`daily-task-pill ${isAct ? 'active' : ''} ${sc !== null ? 'completed' : ''}`}
+                  onClick={() => {
+                    stopSpeaking();
+                    setActiveTask(m.id);
+                  }}
+                >
+                  <div className="daily-task-pill-top">
+                    <span className="daily-task-num">任务 {m.num}</span>
+                    <span className={`daily-score-badge ${scoreColorClass(sc)}`}>
+                      {sc !== null ? `${sc} 分` : '待完成'}
+                    </span>
+                  </div>
+                  <div className="daily-task-name">{m.title}</div>
+                  <div className="daily-task-desc">{m.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Overall Daily Score & Save Record Bar */}
+          <div className="daily-save-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                今日进度：<strong style={{ color: 'var(--brand-green)' }}>{completedCount} / 5</strong> 项已完成
+              </span>
+              {overallScore !== null && (
+                <span className="daily-overall-pill">
+                  <Trophy size={14} /> 当前均分：<strong>{overallScore} / 100</strong>
+                </span>
+              )}
+              {savedToast && (
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--brand-green)' }}>
+                  {savedToast}
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                id="daily-save-record-btn"
+                className={completedCount === 5 ? 'btn-primary' : 'btn-secondary'}
+                disabled={completedCount === 0}
+                onClick={handleSaveTodayRecord}
+              >
+                <CheckCircle2 size={15} />
+                {completedCount === 5 ? '🎉 提交并保存今日满分打卡' : '保存当前已完成成绩'}
+              </button>
+            </div>
+          </div>
+
+          {/* ================= TASK 1: CHARACTER RECOGNITION ================= */}
+          {activeTask === 't1' && (
+            <div className="challenge-card">
+              <div className="daily-task-head">
+                <div>
+                  <h3>任务 1 · 认字听音关（5 题 · 满分 100 分）</h3>
+                  <p>看汉字，选出正确的拼音和课文组词（一次选对得 20 分，重试选对得 10 分）。</p>
+                </div>
+                {t1Score !== null && (
+                  <span className="daily-big-score">{t1Score} / 100 分</span>
+                )}
+              </div>
+
+              <div className="quiz-list">
+                {hw.task1.map((item, idx) => {
+                  const rec = t1Ans[item.id];
+                  return (
+                    <div key={item.id} className="quiz-item">
+                      <div className="daily-q-meta">
+                        <span>第 {idx + 1} 题 · {item.lessonLabel}</span>
+                        {rec?.solved && (
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '3px 10px', fontSize: 12 }}
+                            onClick={() =>
+                              playAudioKey(item.audioKey, {
+                                fallbackText: `${item.char}，${item.word}`,
+                              })
+                            }
+                          >
+                            <Volume2 size={13} /> 听读音
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="daily-char-prompt">
+                        <span className="daily-big-hanzi">{item.char}</span>
+                        <span style={{ fontSize: 14, color: 'var(--ink-secondary)' }}>
+                          这个字怎么读？最常组成哪个词？
+                        </span>
+                      </div>
+
+                      <div className="daily-opt-grid">
+                        {item.options.map((opt) => {
+                          let cls = 'comp-option-btn';
+                          if (rec?.picked === opt.id) {
+                            cls += opt.isCorrect ? ' correct' : ' wrong';
+                          } else if (rec?.solved && opt.isCorrect) {
+                            cls += ' correct';
+                          }
+                          return (
+                            <button
+                              key={opt.id}
+                              className={cls}
+                              onClick={() => handlePickT1(item, opt)}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {rec && (
+                        <div className={`feedback-banner ${rec.solved ? 'ok' : 'retry'}`}>
+                          {rec.solved
+                            ? `✓ 认识啦！“${item.char}”读作 ${item.pinyin}（${item.word}）— ${item.meaningZh}`
+                            : '再仔细看看字形和偏旁，换一个选项试试！'}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {t1Score !== null && (
+                <div className="daily-next-footer">
+                  <span>任务 1 完成！得分 <strong>{t1Score} / 100</strong></span>
+                  <button className="btn-primary" onClick={() => setActiveTask('t2')}>
+                    进入任务 2：词义小测验 <ArrowRight size={15} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= TASK 2: WORD MEANING QUIZ ================= */}
+          {activeTask === 't2' && (
+            <div className="challenge-card">
+              <div className="daily-task-head">
+                <div>
+                  <h3>任务 2 · 词义小测验（{hw.task2.length} 题 · 满分 100 分）</h3>
+                  <p>结合课文原句，为每个学过的词语挑出正确的解释！</p>
+                </div>
+                {t2Score !== null && (
+                  <span className="daily-big-score">{t2Score} / 100 分</span>
+                )}
+              </div>
+
+              <div className="quiz-list">
+                {hw.task2.map((q, idx) => {
+                  const rec = t2Ans[q.id];
+                  const parts = q.contextZh.split(/【|】/);
+                  return (
+                    <div key={q.id} className="quiz-item">
+                      <div className="daily-q-meta">
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                          <span>第 {idx + 1} 题 · {q.lessonLabel}</span>
+                          <strong style={{ fontFamily: 'var(--font-serif-cn)', fontSize: 22, color: 'var(--brand-green)' }}>
+                            {q.word}
+                          </strong>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--brand-terracotta)' }}>
+                            {q.pinyin}
+                          </span>
+                        </div>
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '3px 10px', fontSize: 12 }}
+                          onClick={() => playAudioKey(q.audioKey, { fallbackText: q.word })}
+                        >
+                          <Volume2 size={13} /> 听读音
+                        </button>
+                      </div>
+
+                      <p style={{ margin: '0 0 10px', fontFamily: 'var(--font-serif-cn)', fontSize: 14.5, color: 'var(--ink-secondary)' }}>
+                        原句：“
+                        {parts.map((part, pIdx) =>
+                          pIdx === 1 ? (
+                            <strong key={pIdx} style={{ color: 'var(--brand-terracotta)', background: 'var(--bg-terracotta-tint)', padding: '1px 5px', borderRadius: 5 }}>
+                              {part}
+                            </strong>
+                          ) : (
+                            <span key={pIdx}>{part}</span>
+                          )
+                        )}
+                        ”
+                      </p>
+
+                      <div className="comp-options">
+                        {q.options.map((opt) => {
+                          let cls = 'comp-option-btn';
+                          if (rec?.picked === opt.id) {
+                            cls += opt.id === q.answer ? ' correct' : ' wrong';
+                          } else if (rec?.solved && opt.id === q.answer) {
+                            cls += ' correct';
+                          }
+                          return (
+                            <button
+                              key={opt.id}
+                              className={cls}
+                              onClick={() => handlePickT2(q, opt.id)}
+                            >
+                              <strong style={{ marginRight: 8 }}>{opt.id.toUpperCase()}.</strong>
+                              {opt.text}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {rec && (
+                        <div className={`feedback-banner ${rec.solved ? 'ok' : 'retry'}`}>
+                          {rec.solved ? q.feedbackZh : `再想想“${q.word}”在句子里的画面，换一个试试！`}
+                          {rec.solved && showEnglish && q.feedbackEn && (
+                            <div style={{ marginTop: 4, opacity: 0.85 }}>{q.feedbackEn}</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {t2Score !== null && (
+                <div className="daily-next-footer">
+                  <span>任务 2 完成！得分 <strong>{t2Score} / 100</strong></span>
+                  <button className="btn-primary" onClick={() => setActiveTask('t3')}>
+                    进入任务 3：趣味小游戏 <ArrowRight size={15} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= TASK 3: MIXED MINI-GAMES ================= */}
+          {activeTask === 't3' && (
+            <div className="challenge-card">
+              <div className="daily-task-head">
+                <div>
+                  <h3>任务 3 · 趣味闯关混合题（{hw.task3.length} 题 · 满分 100 分）</h3>
+                  <p>随机抽取「火眼金睛辨字形」+「品读妙句思考题」，检验灵活运用！</p>
+                </div>
+                {t3Score !== null && (
+                  <span className="daily-big-score">{t3Score} / 100 分</span>
+                )}
+              </div>
+
+              <div className="quiz-list">
+                {hw.task3.map((q, idx) => {
+                  const rec = t3Ans[q.id];
+                  if (q.kind === 'lookAlike') {
+                    return (
+                      <div key={q.id} className="quiz-item">
+                        <div className="daily-q-meta">
+                          <span>第 {idx + 1} 题 · 火眼金睛 · {q.lessonLabel}</span>
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '3px 10px', fontSize: 12 }}
+                            onClick={() =>
+                              playAudioKey(q.audioKey, {
+                                fallbackText: `${q.sentenceBefore}${q.answer}${q.sentenceAfter}`,
+                              })
+                            }
+                          >
+                            <Volume2 size={13} /> 听整句
+                          </button>
+                        </div>
+
+                        <p className="quiz-sentence">
+                          {q.sentenceBefore}
+                          <span className="blank-slot">{rec?.picked || '？'}</span>
+                          {q.sentenceAfter}
+                        </p>
+
+                        <div className="option-row">
+                          {q.options.map((opt) => {
+                            let cls = 'option-chip';
+                            if (rec?.picked === opt) {
+                              cls += opt === q.answer ? ' correct' : ' wrong';
+                            } else if (rec?.solved && opt === q.answer) {
+                              cls += ' correct';
+                            }
+                            return (
+                              <button
+                                key={opt}
+                                className={cls}
+                                onClick={() => handlePickT3(q, opt)}
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {rec && (
+                          <div className={`feedback-banner ${rec.solved ? 'ok' : 'retry'}`}>
+                            <strong>{rec.solved ? '答对了！' : '再看看偏旁部首：'}</strong>
+                            {q.explanationZh}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={q.id} className="quiz-item">
+                      <div className="daily-q-meta">
+                        <span>第 {idx + 1} 题 · 品读妙句 · {q.lessonLabel}</span>
+                      </div>
+                      <p className="quiz-sentence" style={{ fontSize: 17, marginBottom: 10 }}>
+                        {q.questionZh}
+                      </p>
+                      <div className="comp-options">
+                        {q.options.map((opt) => {
+                          let cls = 'comp-option-btn';
+                          if (rec?.picked === opt.id) {
+                            cls += opt.id === q.answer ? ' correct' : ' wrong';
+                          } else if (rec?.solved && opt.id === q.answer) {
+                            cls += ' correct';
+                          }
+                          return (
+                            <button
+                              key={opt.id}
+                              className={cls}
+                              onClick={() => handlePickT3(q, opt.id)}
+                            >
+                              <strong style={{ marginRight: 8 }}>{opt.id.toUpperCase()}.</strong>
+                              {opt.text}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {rec && (
+                        <div className={`feedback-banner ${rec.solved ? 'ok' : 'retry'}`}>
+                          {rec.solved ? q.feedbackZh : '差一点点，再回想一下课文的画面感，重选一次！'}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {t3Score !== null && (
+                <div className="daily-next-footer">
+                  <span>任务 3 完成！得分 <strong>{t3Score} / 100</strong></span>
+                  <button className="btn-primary" onClick={() => setActiveTask('t4')}>
+                    进入任务 4：田字格写字 <ArrowRight size={15} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= TASK 4: TIANZIGE WRITING ================= */}
+          {activeTask === 't4' && activeWriteItem && (
+            <div className="challenge-card">
+              <div className="daily-task-head">
+                <div>
+                  <h3>任务 4 · 田字格写字抽查（3 个字 · 满分 100 分）</h3>
+                  <p>按正确笔顺写出下面随机抽出的 3 个生字，每写完一个自动记分！</p>
+                </div>
+                {t4Score !== null && (
+                  <span className="daily-big-score">{t4Score} / 100 分</span>
+                )}
+              </div>
+
+              <div className="char-selector-strip">
+                {hw.task4.map((item, idx) => {
+                  const sc = t4Scores[item.char];
+                  return (
+                    <button
+                      key={item.char}
+                      className={`char-tile ${t4Idx === idx ? 'active' : ''}`}
+                      onClick={() => setT4Idx(idx)}
+                    >
+                      <span className="char-tile-hanzi">
+                        {!t4ShowOutline && sc === undefined ? '？' : item.char}
+                      </span>
+                      <span className="char-tile-py">
+                        {sc !== undefined ? `${sc}分` : item.pinyin}
+                      </span>
+                      {sc !== undefined && (
+                        <span className="char-tile-check">
+                          <Check size={11} strokeWidth={3} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="hanzi-studio-grid">
+                <div className="tianzige-wrapper">
+                  <div className="mode-pills">
+                    <button
+                      className={`btn-secondary ${t4ShowOutline ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={() => setT4ShowOutline(true)}
+                    >
+                      <PenTool size={13} /> 描红写
+                    </button>
+                    <button
+                      className={`btn-secondary ${!t4ShowOutline ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={() => {
+                        setT4ShowOutline(false);
+                        playAudioKey(activeWriteItem.audioKey, { fallbackText: activeWriteItem.word });
+                      }}
+                    >
+                      <HelpCircle size={13} /> 盲写听写
+                    </button>
+                  </div>
+
+                  <div className="tianzige-box" style={{ width: 256, height: 256 }}>
+                    <div ref={svgHostRef} className="tianzige-svg-host" />
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <button
+                      className="btn-secondary"
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={() => {
+                        if (!writerRef.current) return;
+                        writerRef.current.showOutline();
+                        setTimeout(() => {
+                          if (!t4ShowOutline) writerRef.current?.hideOutline();
+                        }, 1400);
+                      }}
+                    >
+                      <Eye size={13} /> 偷看轮廓
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={() =>
+                        playAudioKey(activeWriteItem.audioKey, {
+                          fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
+                        })
+                      }
+                    >
+                      <Volume2 size={13} /> 听读音：{activeWriteItem.word}
+                    </button>
+                  </div>
+
+                  <div className={`status-toast ${t4Status.includes('满分') || t4Status.includes('完成') ? 'success' : 'info'}`} style={{ width: '100%' }}>
+                    {t4Status}
+                  </div>
+                </div>
+
+                <div className="char-detail-panel">
+                  <span className="unit-tag" style={{ alignSelf: 'flex-start' }}>
+                    来自：{activeWriteItem.lessonLabel}
+                  </span>
+                  <div className="char-big-meta" style={{ marginTop: 6 }}>
+                    <span className="char-big-word">
+                      {t4ShowOutline ? activeWriteItem.char : activeWriteItem.dictationPrompt}
+                    </span>
+                    <span className="char-big-py">{activeWriteItem.pinyin}</span>
+                  </div>
+                  <div className="char-props">
+                    <span className="char-prop-pill">部首：<strong>{activeWriteItem.radical}</strong></span>
+                    <span className="char-prop-pill">结构：<strong>{activeWriteItem.structure}</strong></span>
+                    <span className="char-prop-pill">组词：<strong>{activeWriteItem.word}</strong></span>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                    <button
+                      className="btn-secondary"
+                      disabled={t4Idx === 0}
+                      onClick={() => setT4Idx((i) => Math.max(0, i - 1))}
+                    >
+                      上一个字
+                    </button>
+                    {t4Idx < hw.task4.length - 1 && (
+                      <button
+                        className="btn-primary"
+                        onClick={() => setT4Idx((i) => i + 1)}
+                      >
+                        下一个字 <ArrowRight size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {t4Score !== null && (
+                <div className="daily-next-footer">
+                  <span>任务 4 完成！3 个字平均得分 <strong>{t4Score} / 100</strong></span>
+                  <button className="btn-primary" onClick={() => setActiveTask('t5')}>
+                    进入任务 5：限时朗读抽查 <ArrowRight size={15} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= TASK 5: TIMED READING ALOUD ================= */}
+          {activeTask === 't5' && hw.task5 && (
+            <div className="challenge-card">
+              <div className="daily-task-head">
+                <div>
+                  <span className="unit-tag">
+                    随机抽查：第 {hw.task5.lessonNumber} 课《{hw.task5.lessonTitle}》· {hw.task5.para.sceneTitle}
+                  </span>
+                  <h3 style={{ marginTop: 6 }}>任务 5 · 限时朗读抽查（满分 100 分）</h3>
+                  <p>打开麦克风大声读出下面这一段，读对变绿、漏读或读错变红！</p>
+                </div>
+                <div
+                  className={`clock-pill ${
+                    t5Running
+                      ? t5SecondsLeft <= 10
+                        ? 'urgent'
+                        : t5SecondsLeft <= 20
+                          ? 'warn'
+                          : ''
+                      : ''
+                  }`}
+                >
+                  <Timer size={20} />
+                  {formatClock(t5Running ? t5SecondsLeft : hw.task5.limitSeconds)}
+                </div>
+              </div>
+
+              {!t5Running ? (
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '12px 0 16px', flexWrap: 'wrap' }}>
+                  <button id="daily-t5-start-btn" className="btn-primary" onClick={startT5}>
+                    <Mic size={16} /> {t5Result ? '再读一遍冲高分' : '开始今日朗读抽查'}
+                  </button>
+                  {t5Result && (
+                    <span className="daily-big-score">本次得分：{t5Result.score} / 100 分</span>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '10px 0' }}>
+                    <div className="live-counts">
+                      <span className="c-ok">✅ 读对 {t5Tracking.okCount} 字</span>
+                      <span className="c-err">❌ 读错/漏读 {t5Tracking.errCount} 字</span>
+                      <span className="c-left">⏳ 未读 {t5Tracking.unreadCount}/{t5Tracking.total} 字</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => {
+                          stopT5Hardware();
+                          setT5Running(false);
+                          setT5MicStatus('idle');
+                        }}
+                      >
+                        取消
+                      </button>
+                      <button
+                        id="daily-t5-finish-btn"
+                        className="btn-coral"
+                        onClick={() => finishT5(false)}
+                      >
+                        <Check size={15} /> 读完了，立即打分
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className={`mic-live-box ${t5MicStatus === 'listening' ? 'active' : t5MicStatus === 'blocked' || t5MicStatus === 'unsupported' ? 'blocked' : ''}`}>
+                    {t5MicStatus === 'listening' ? (
+                      <>
+                        <strong>🎤 麦克风实时追踪中（按普通话拼音比对）：</strong>
+                        {t5Transcript ? `「${t5Transcript.slice(-45)}」` : '请大声开始朗读……'}
+                      </>
+                    ) : t5MicStatus === 'blocked' || t5MicStatus === 'unsupported' ? (
+                      <>
+                        <strong>⚠️ 未开启麦克风权限：</strong>可点右侧「✓ 整句读对」或点任意字手动标绿/标红！
+                      </>
+                    ) : (
+                      <><strong>🎤 正在启动麦克风…</strong></>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* Paragraph Sentences with Live Green/Red Character Tracking */}
+              <div style={{ marginTop: 14 }}>
+                {(() => {
+                  let offset = 0;
+                  return t5Tracking.sents.map((s, sIdx) => {
+                    const startOff = offset;
+                    let sOk = 0;
+                    let sErr = 0;
+                    let sTot = 0;
+
+                    const rendered = Array.from(s.text).map((ch, cIdx) => {
+                      const isHz = /[\u4e00-\u9fff]/.test(ch);
+                      const py = hw.task5.complexPinyinMap[ch];
+                      const inner = py ? (
+                        <ruby className="complex-ruby">
+                          {ch}
+                          <rt>{py}</rt>
+                        </ruby>
+                      ) : (
+                        ch
+                      );
+                      if (!isHz) return <span key={cIdx}>{inner}</span>;
+
+                      const cur = offset;
+                      offset += 1;
+                      sTot += 1;
+                      const st = t5Tracking.statuses[cur];
+                      if (st === 'ok') sOk += 1;
+                      else if (st === 'err') sErr += 1;
+
+                      const cls = [
+                        'ch-btn',
+                        t5Running ? 'interactive' : '',
+                        st === 'ok' ? 'ch-ok' : '',
+                        st === 'err' ? 'ch-err' : '',
+                        t5Running && cur === t5Tracking.cursorIdx ? 'ch-cur' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ');
+
+                      return (
+                        <span
+                          key={cIdx}
+                          className={cls}
+                          onClick={() => {
+                            if (!t5Running) return;
+                            setT5CharMarks((prev) => {
+                              const next = { ...prev };
+                              next[cur] = st === 'ok' ? 'err' : 'ok';
+                              t5LatestMarksRef.current = next;
+                              return next;
+                            });
+                          }}
+                        >
+                          {inner}
+                        </span>
+                      );
+                    });
+
+                    const endOff = offset - 1;
+                    return (
+                      <div
+                        key={s.id}
+                        className={`timed-sent-row ${sTot > 0 && sOk === sTot ? 'read' : sErr > 0 ? 'stumble' : ''}`}
+                      >
+                        <span className="timed-sent-num">{sIdx + 1}.</span>
+                        <div className="timed-sent-text">{rendered}</div>
+                        {t5Running && (
+                          <div className="timed-sent-btns">
+                            <button
+                              className={sOk === sTot ? 'btn-primary' : 'btn-secondary'}
+                              style={{ padding: '4px 10px', fontSize: 12 }}
+                              onClick={() => {
+                                setT5CharMarks((prev) => {
+                                  const next = { ...prev };
+                                  for (let i = startOff; i <= endOff; i += 1) next[i] = 'ok';
+                                  t5LatestMarksRef.current = next;
+                                  return next;
+                                });
+                              }}
+                            >
+                              <Check size={12} /> 整句读对
+                            </button>
+                            {(sOk > 0 || sErr > 0) && (
+                              <button
+                                className="btn-secondary"
+                                style={{ padding: '4px 10px', fontSize: 12 }}
+                                onClick={() => {
+                                  setT5CharMarks((prev) => {
+                                    const next = { ...prev };
+                                    for (let i = startOff; i <= endOff; i += 1) delete next[i];
+                                    t5LatestMarksRef.current = next;
+                                    return next;
+                                  });
+                                  setT5SentResets((prev) => {
+                                    const next = { ...prev, [s.id]: t5LatestTranscriptRef.current.length };
+                                    t5LatestResetsRef.current = next;
+                                    return next;
+                                  });
+                                }}
+                              >
+                                ↺ 重置本句
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+
+              {t5Result && (
+                <div className="score-card" style={{ marginTop: 14 }}>
+                  <div className="score-circle">
+                    <span className="score-num">{t5Result.score}</span>
+                    <span className="score-den">/ 100 分</span>
+                  </div>
+                  <div>
+                    <h4 style={{ margin: '0 0 6px', fontFamily: 'var(--font-serif-cn)', fontSize: 18 }}>
+                      {t5Result.score >= 90
+                        ? '🏆 读得又准又流利！'
+                        : t5Result.score >= 75
+                          ? '🌟 很棒！再把标红的字巩固一下！'
+                          : '🌱 继续加油，点红字听读音后再来一遍！'}
+                    </h4>
+                    <div className="score-metrics">
+                      <span className="metric-pill">读对：<strong style={{ color: '#165b36' }}>{t5Result.okCount}/{t5Result.totalChars}</strong></span>
+                      <span className="metric-pill">读错/漏读：<strong style={{ color: '#b42318' }}>{t5Result.errCount}</strong></span>
+                      <span className="metric-pill">用时：<strong>{t5Result.elapsed} 秒</strong></span>
+                    </div>
+                    {t5Result.missedChars.length > 0 && (
+                      <div className="chip-row" style={{ marginTop: 8 }}>
+                        {t5Result.missedChars.map((ch) => (
+                          <button
+                            key={ch}
+                            className="btn-secondary"
+                            style={{ padding: '3px 10px', fontSize: 12.5, borderColor: '#c93b2b', color: '#b42318' }}
+                            onClick={() => speakChinese(ch, { rate: 0.85 })}
+                          >
+                            <Volume2 size={12} /> {ch}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        /* ================= TAB 2: PARENT & KID PROGRESS LOG ================= */
+        <div className="history-panel">
+          <div className="history-kpi-grid">
+            <div className="history-kpi-card">
+              <span className="history-kpi-label">累计完成作业</span>
+              <span className="history-kpi-val">{historyStats.totalRuns} 次</span>
+            </div>
+            <div className="history-kpi-card">
+              <span className="history-kpi-label">累计打卡天数</span>
+              <span className="history-kpi-val">{historyStats.uniqueDays} 天</span>
+            </div>
+            <div className="history-kpi-card">
+              <span className="history-kpi-label">历史平均总分</span>
+              <span className="history-kpi-val" style={{ color: 'var(--brand-green)' }}>
+                {historyStats.avgOverall !== null ? `${historyStats.avgOverall} 分` : '—'}
+              </span>
+            </div>
+            <div className="history-kpi-card">
+              <span className="history-kpi-label">家长小观察</span>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                {historyStats.strongest
+                  ? `最擅长：${historyStats.strongest.short} (${historyStats.strongest.avg}分)`
+                  : '完成首次打卡后自动生成'}
+              </span>
+              {historyStats.focusNext && (
+                <span style={{ fontSize: 12, color: 'var(--brand-terracotta)' }}>
+                  可多练习：{historyStats.focusNext.short} ({historyStats.focusNext.avg}分)
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* 5-Skill Average Progress Bars */}
+          <div className="challenge-card">
+            <h3 style={{ margin: '0 0 12px', fontFamily: 'var(--font-serif-cn)', fontSize: 19 }}>
+              5 项语文能力平均分（满分为 100 分）
+            </h3>
+            <div className="skill-bars-list">
+              {historyStats.perSkill.map((sk) => (
+                <div key={sk.id} className="skill-bar-row">
+                  <span className="skill-bar-label">
+                    任务 {sk.num} · {sk.short}
+                  </span>
+                  <div className="skill-bar-track">
+                    <div
+                      className={`skill-bar-fill ${scoreColorClass(sk.avg)}`}
+                      style={{ width: `${sk.avg ?? 0}%` }}
+                    />
+                  </div>
+                  <span className="skill-bar-score">
+                    {sk.avg !== null ? `${sk.avg} 分` : '暂无'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Daily Record Cards */}
+          <div className="challenge-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+              <h3 style={{ margin: 0, fontFamily: 'var(--font-serif-cn)', fontSize: 19 }}>
+                每日打卡成绩档案（家长与孩子共览）
+              </h3>
+              <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: 12.5 }} onClick={() => setActiveTab('today')}>
+                <Sparkles size={13} /> 去做今日小作业
+              </button>
+            </div>
+
+            {dailyRecords.length === 0 ? (
+              <div className="empty-history-box">
+                <p style={{ margin: '0 0 10px', fontSize: 15 }}>还没有保存过每日小作业打卡记录哦！</p>
+                <button className="btn-primary" onClick={() => setActiveTab('today')}>
+                  开始今天的第 1 次打卡 <ArrowRight size={15} />
+                </button>
+              </div>
+            ) : (
+              <div className="record-cards-list">
+                {dailyRecords.map((rec) => (
+                  <article key={rec.id} className="record-card">
+                    <div className="record-card-head">
+                      <div>
+                        <strong style={{ fontSize: 16, color: 'var(--ink-primary)' }}>
+                          📅 {rec.dateKey}
+                        </strong>
+                        <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginLeft: 8 }}>
+                          {rec.timeLabel} · 复习范围：{(rec.lessonNames || []).join('、')}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span className={`daily-score-badge large ${scoreColorClass(rec.overallScore)}`}>
+                          总分 {rec.overallScore} / 100
+                        </span>
+                        <button
+                          className="btn-icon"
+                          style={{ width: 28, height: 28 }}
+                          title="删除此条记录"
+                          onClick={() => onDeleteDailyRecord(rec.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="record-pills-row">
+                      {TASK_META.map((m) => {
+                        const val = rec.scores?.[m.id];
+                        return (
+                          <span key={m.id} className={`record-task-chip ${scoreColorClass(val)}`}>
+                            {m.short}：{val !== null && val !== undefined ? `${val}分` : '未做'}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div style={{ marginTop: 20, display: 'flex', justifyContent: 'flex-start' }}>
+        <button className="btn-secondary" onClick={onBackToIndex}>
+          ← 返回课文目录
+        </button>
+      </div>
+    </section>
+  );
+}

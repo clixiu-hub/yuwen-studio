@@ -9,9 +9,11 @@ import {
   LayoutGrid,
   ChevronLeft,
   ChevronRight,
+  CalendarCheck,
 } from 'lucide-react';
 import { LESSONS_BY_ID, READY_LESSON_IDS } from './data/lessonsIndex';
 import LessonIndex from './components/LessonIndex';
+import DailyHomework from './components/DailyHomework';
 import WarmupStage from './components/WarmupStage';
 import ReaderStage from './components/ReaderStage';
 import ChallengeStage from './components/ChallengeStage';
@@ -50,6 +52,7 @@ function loadInitialStore() {
       return {
         showEnglish: legacy.showEnglish ?? true,
         savedWords: legacy.savedWords || [],
+        dailyRecords: [],
         progressByLesson: {
           'g3s1-l1': {
             ...emptyLessonProgress(),
@@ -71,6 +74,7 @@ function loadInitialStore() {
   return {
     showEnglish: true,
     savedWords: [],
+    dailyRecords: [],
     progressByLesson: {},
   };
 }
@@ -78,7 +82,8 @@ function loadInitialStore() {
 export default function App() {
   const initial = loadInitialStore();
 
-  // null = Course Index Home (📚 课文目录), or a lesson id like 'g3s1-l1'
+  // 'index' | 'daily' | 'lesson'
+  const [activeView, setActiveView] = useState('index');
   const [activeLessonId, setActiveLessonId] = useState(null);
   const [activeStage, setActiveStage] = useState('warmup');
   const [showEnglish, setShowEnglish] = useState(initial.showEnglish ?? true);
@@ -86,6 +91,7 @@ export default function App() {
 
   const [savedWords, setSavedWords] = useState(initial.savedWords || []);
   const [progressByLesson, setProgressByLesson] = useState(initial.progressByLesson || {});
+  const [dailyRecords, setDailyRecords] = useState(initial.dailyRecords || []);
 
   useEffect(() => {
     try {
@@ -95,14 +101,16 @@ export default function App() {
           showEnglish,
           savedWords,
           progressByLesson,
+          dailyRecords,
         })
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [showEnglish, savedWords, progressByLesson]);
+  }, [showEnglish, savedWords, progressByLesson, dailyRecords]);
 
-  const activeLesson = activeLessonId ? LESSONS_BY_ID[activeLessonId] : null;
+  const activeLesson =
+    activeView === 'lesson' && activeLessonId ? LESSONS_BY_ID[activeLessonId] : null;
   const lessonProgress = activeLessonId
     ? { ...emptyLessonProgress(), ...(progressByLesson[activeLessonId] || {}) }
     : emptyLessonProgress();
@@ -118,14 +126,29 @@ export default function App() {
   const handleOpenLesson = useCallback((lessonId) => {
     stopSpeaking();
     setActiveLessonId(lessonId);
+    setActiveView('lesson');
     setActiveStage('warmup');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const handleGoHome = useCallback(() => {
     stopSpeaking();
-    setActiveLessonId(null);
+    setActiveView('index');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenDaily = useCallback(() => {
+    stopSpeaking();
+    setActiveView('daily');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleSaveDailyRecord = useCallback((record) => {
+    setDailyRecords((prev) => [record, ...prev]);
+  }, []);
+
+  const handleDeleteDailyRecord = useCallback((id) => {
+    setDailyRecords((prev) => prev.filter((r) => r.id !== id));
   }, []);
 
   const handleToggleMasteredNewChar = useCallback(
@@ -281,10 +304,10 @@ export default function App() {
           </div>
 
           <div className="header-actions">
-            {activeLesson && (
+            {activeView !== 'index' && (
               <button
                 id="back-to-index-btn"
-                className="pill-toggle active"
+                className="pill-toggle"
                 onClick={handleGoHome}
                 title="切换其他课文"
               >
@@ -292,6 +315,19 @@ export default function App() {
                 课文目录
               </button>
             )}
+
+            <button
+              id="open-daily-btn"
+              className={`pill-toggle ${activeView === 'daily' ? 'active' : ''}`}
+              onClick={handleOpenDaily}
+              title="每日 5 项小作业与家长成绩记录"
+            >
+              <CalendarCheck size={15} />
+              每日小作业
+              {dailyRecords.length > 0 && (
+                <span className="count-badge">{dailyRecords.length}</span>
+              )}
+            </button>
 
             <button
               id="bilingual-toggle"
@@ -317,11 +353,22 @@ export default function App() {
       </header>
 
       <main className="main-shell">
-        {!activeLesson ? (
+        {activeView === 'index' ? (
           <LessonIndex
             showEnglish={showEnglish}
             progressByLesson={progressByLesson}
+            dailyRecords={dailyRecords}
             onSelectLesson={handleOpenLesson}
+            onOpenDaily={handleOpenDaily}
+          />
+        ) : activeView === 'daily' ? (
+          <DailyHomework
+            showEnglish={showEnglish}
+            progressByLesson={progressByLesson}
+            dailyRecords={dailyRecords}
+            onSaveDailyRecord={handleSaveDailyRecord}
+            onDeleteDailyRecord={handleDeleteDailyRecord}
+            onBackToIndex={handleGoHome}
           />
         ) : (
           <>

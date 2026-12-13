@@ -6,15 +6,22 @@ import {
   ArrowRight,
   Clock,
   Lock,
+  CalendarCheck,
+  BarChart3,
 } from 'lucide-react';
 import { COURSE_UNITS, LESSONS_BY_ID, READY_LESSON_IDS } from '../data/lessonsIndex';
+import { getTodayKey } from '../utils/dailyHomeworkGen';
 
 export default function LessonIndex({
   showEnglish,
   progressByLesson,
+  dailyRecords = [],
   onSelectLesson,
+  onOpenDaily,
 }) {
   const readyCount = READY_LESSON_IDS.length;
+  const todayKey = getTodayKey();
+  const todayRecord = dailyRecords.find((r) => r.dateKey === todayKey) || null;
   const totalMasteredNew = READY_LESSON_IDS.reduce(
     (sum, id) => sum + (progressByLesson[id]?.masteredNewChars?.length || 0),
     0
@@ -72,6 +79,49 @@ export default function LessonIndex({
               <div className="index-stat-label">会写汉字</div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Featured Daily Homework & Parent Progress Card */}
+      <section className="daily-feature-card" aria-label="每日小作业入口">
+        <div className="daily-feature-copy">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="unit-tag" style={{ background: 'var(--brand-amber-soft)', color: '#7a4f0c' }}>
+              <CalendarCheck size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+              每日小作业 · 5 项随机综合复习
+            </span>
+            {todayRecord ? (
+              <span className="daily-score-badge great">
+                ✓ 今日已打卡 · {todayRecord.overallScore} / 100 分
+              </span>
+            ) : (
+              <span className="daily-score-badge pending">今日待打卡</span>
+            )}
+          </div>
+          <h2 className="daily-feature-title">
+            认字 · 词义 · 闯关 · 写字 · 朗读（每项满分 100 分）
+          </h2>
+          <p className="daily-feature-desc">
+            每天从已学课文中自动随机抽题，完成后自动保存每日成绩记录，孩子和家长随时查看进步！
+            {showEnglish && ' — Daily 5-task review quiz & saved progress log for kids and parents.'}
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            id="index-open-daily-btn"
+            className="btn-primary"
+            onClick={onOpenDaily}
+          >
+            <CalendarCheck size={16} />
+            {todayRecord ? '再练一套 / 查看成绩档案' : '开始今日小作业'}
+            <ArrowRight size={15} />
+          </button>
+          {dailyRecords.length > 0 && (
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand-green)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <BarChart3 size={14} /> 已累计 {dailyRecords.length} 次记录
+            </span>
+          )}
         </div>
       </section>
 
