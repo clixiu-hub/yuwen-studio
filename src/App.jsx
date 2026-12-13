@@ -144,7 +144,17 @@ export default function App() {
   }, []);
 
   const handleSaveDailyRecord = useCallback((record) => {
-    setDailyRecords((prev) => [record, ...prev]);
+    setDailyRecords((prev) => {
+      const idx = prev.findIndex(
+        (r) => r.dateKey === record.dateKey && (r.variant ?? 0) === (record.variant ?? 0)
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...record, id: prev[idx].id };
+        return next;
+      }
+      return [record, ...prev];
+    });
   }, []);
 
   const handleDeleteDailyRecord = useCallback((id) => {

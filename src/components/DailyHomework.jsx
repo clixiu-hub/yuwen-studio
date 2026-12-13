@@ -67,6 +67,20 @@ function scoreColorClass(score) {
   return 'practice';
 }
 
+const DAILY_DRAFT_STORAGE_KEY = 'yuwen_studio_daily_draft_v1';
+
+function loadTodayDraft(todayKey) {
+  try {
+    const raw = localStorage.getItem(DAILY_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.dateKey !== todayKey) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export default function DailyHomework({
   showEnglish,
   progressByLesson,
@@ -77,14 +91,19 @@ export default function DailyHomework({
   onBackToIndex,
 }) {
   const todayKey = getTodayKey();
-  const [activeTab, setActiveTab] = useState('today'); // 'today' | 'history'
-  const [activeTask, setActiveTask] = useState('t1');
+  const initialDraft = useMemo(() => loadTodayDraft(todayKey), [todayKey]);
 
-  // Learned lessons selection (defaults to lessons with any recorded progress, or Lesson 1)
-  const [selectedLessonIds, setSelectedLessonIds] = useState(() =>
-    detectLearnedLessonIds(progressByLesson)
+  const [activeTab, setActiveTab] = useState('today'); // 'today' | 'history'
+  const [activeTask, setActiveTask] = useState(() => initialDraft?.activeTask || 't1');
+
+  // Learned lessons selection (restores today's draft if present, else defaults to learned lessons or Lesson 1)
+  const [selectedLessonIds, setSelectedLessonIds] = useState(() => {
+    const savedIds = (initialDraft?.selectedLessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
+    return savedIds.length > 0 ? savedIds : detectLearnedLessonIds(progressByLesson);
+  });
+  const [variant, setVariant] = useState(() =>
+    typeof initialDraft?.variant === 'number' ? initialDraft.variant : 0
   );
-  const [variant, setVariant] = useState(0);
   const [scopeExpanded, setScopeExpanded] = useState(false);
   const [savedToast, setSavedToast] = useState('');
 
@@ -99,14 +118,16 @@ export default function DailyHomework({
   );
 
   // --- Task 1, 2, 3 answer states: { [itemId]: { picked, solved, firstRight } } ---
-  const [t1Ans, setT1Ans] = useState({});
-  const [t2Ans, setT2Ans] = useState({});
-  const [t3Ans, setT3Ans] = useState({});
+  const [t1Ans, setT1Ans] = useState(() => initialDraft?.t1Ans || {});
+  const [t2Ans, setT2Ans] = useState(() => initialDraft?.t2Ans || {});
+  const [t3Ans, setT3Ans] = useState(() => initialDraft?.t3Ans || {});
 
   // --- Task 4: Tianzige Writing (3 chars) ---
-  const [t4Idx, setT4Idx] = useState(0);
+  const [t4Idx, setT4Idx] = useState(() =>
+    typeof initialDraft?.t4Idx === 'number' ? initialDraft.t4Idx : 0
+  );
   const [t4ShowOutline, setT4ShowOutline] = useState(true);
-  const [t4Scores, setT4Scores] = useState({}); // { [char]: score0to100 }
+  const [t4Scores, setT4Scores] = useState(() => initialDraft?.t4Scores || {}); // { [char]: score0to100 }
   const [t4Status, setT4Status] = useState('请在田字格内按正确笔顺写出这个字！');
   const svgHostRef = useRef(null);
   const writerRef = useRef(null);
@@ -118,7 +139,30 @@ export default function DailyHomework({
   const [t5Transcript, setT5Transcript] = useState('');
   const [t5CharMarks, setT5CharMarks] = useState({});
   const [t5SentResets, setT5SentResets] = useState({});
-  const [t5Result, setT5Result] = useState(null);
+  const [t5Result, setT5Result] = useState(() => initialDraft?.t5Result || null);
+
+  // Auto-persist today's live homework progress so refreshing or switching pages never loses completed tasks!
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        DAILY_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          dateKey: todayKey,
+          selectedLessonIds,
+          variant,
+          activeTask,
+          t1Ans,
+          t2Ans,
+          t3Ans,
+          t4Idx,
+          t4Scores,
+          t5Result,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [todayKey, selectedLessonIds, variant, activeTask, t1Ans, t2Ans, t3Ans, t4Idx, t4Scores, t5Result]);
 
   const t5TimerRef = useRef(null);
   const t5RecRef = useRef(null);
@@ -550,6 +594,7 @@ export default function DailyHomework({
     const record = {
       id: `hw-${Date.now()}`,
       dateKey: todayKey,
+      variant,
       timeLabel: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
       lessonIds: hw.lessonIds,
       lessonNames: hw.lessonNames,
