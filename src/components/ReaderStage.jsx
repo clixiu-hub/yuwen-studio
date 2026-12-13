@@ -65,6 +65,7 @@ function getTimedLimitSeconds(scope) {
   if (scope === 'full') return 180; // 3:00 (generous for 321 chars)
   if (scope === 'p3') return 90;    // 1:30
   if (scope === 'p1') return 75;    // 1:15
+  if (scope === 'p2') return 25;    // 0:25 for 1-sentence paragraph 2
   return 65;                        // 1:05 for p4
 }
 
@@ -106,6 +107,7 @@ export default function ReaderStage({
   const [timedMicStatus, setTimedMicStatus] = useState('idle'); // 'idle' | 'listening' | 'blocked' | 'unsupported'
   const [timedTranscript, setTimedTranscript] = useState('');
   const [timedCharMarks, setTimedCharMarks] = useState({});
+  const [timedSentenceResets, setTimedSentenceResets] = useState({}); // sentId -> transcript length at reset
   const [timedResult, setTimedResult] = useState(null);
 
   // Refs for clean timers & SpeechRecognition lifecycle across restarts
@@ -117,6 +119,7 @@ export default function ReaderStage({
   const committedTranscriptRef = useRef('');
   const latestTranscriptRef = useRef('');
   const latestMarksRef = useRef({});
+  const latestSentenceResetsRef = useRef({});
   const scopeRef = useRef('full');
 
   const sortedGlossaryKeys = useMemo(
@@ -147,24 +150,64 @@ export default function ReaderStage({
   );
 
   const computeTracking = useCallback(
-    (scope, transcript, charMarks) => {
+    (scope, transcript, charMarks, sentenceResets = {}) => {
       const sents = getTimedSentencesForScope(scope);
       const fullText = sents.map((s) => s.text).join('');
       const targetHanzi = extractHanzi(fullText);
       const total = targetHanzi.length;
       const micAlign = transcript ? alignSpokenToTarget(fullText, transcript) : null;
 
+      // Map each global Hanzi index to its owning sentence & local index
+      const sentMeta = [];
+      let runningOffset = 0;
+      for (const s of sents) {
+        const sHz = extractHanzi(s.text);
+        const resetAt = sentenceResets[s.id];
+        const reAlign =
+          resetAt !== undefined && transcript && transcript.length > resetAt
+            ? alignSpokenToTarget(s.text, transcript.slice(resetAt))
+            : null;
+        sentMeta.push({
+          id: s.id,
+          start: runningOffset,
+          end: runningOffset + sHz.length - 1,
+          hasReset: resetAt !== undefined,
+          reAlign,
+        });
+        runningOffset += sHz.length;
+      }
+
       const statuses = new Array(total).fill(null);
       let okCount = 0;
       let errCount = 0;
+      let usedMic = Boolean(micAlign && micAlign.okSet.size + micAlign.errSet.size > 0);
       const missedChars = [];
 
+      let metaIdx = 0;
       for (let i = 0; i < total; i += 1) {
+        while (metaIdx < sentMeta.length - 1 && i > sentMeta[metaIdx].end) {
+          metaIdx += 1;
+        }
+        const meta = sentMeta[metaIdx];
         let st = null;
-        if (micAlign) {
+
+        if (meta?.hasReset) {
+          // Sentence was reset: ignore pre-reset mic transcript and only match new voice after reset
+          if (meta.reAlign) {
+            const localIdx = i - meta.start;
+            if (meta.reAlign.okSet.has(localIdx)) {
+              st = 'ok';
+              usedMic = true;
+            } else if (meta.reAlign.errSet.has(localIdx)) {
+              st = 'err';
+              usedMic = true;
+            }
+          }
+        } else if (micAlign) {
           if (micAlign.okSet.has(i)) st = 'ok';
           else if (micAlign.errSet.has(i)) st = 'err';
         }
+
         if (charMarks[i]) {
           st = charMarks[i];
         }
@@ -196,15 +239,15 @@ export default function ReaderStage({
         unreadCount,
         cursorIdx,
         missedChars,
-        usedMic: Boolean(micAlign && micAlign.okSet.size + micAlign.errSet.size > 0),
+        usedMic,
       };
     },
     [getTimedSentencesForScope]
   );
 
   const timedTracking = useMemo(
-    () => computeTracking(timedScope, timedTranscript, timedCharMarks),
-    [computeTracking, timedScope, timedTranscript, timedCharMarks]
+    () => computeTracking(timedScope, timedTranscript, timedCharMarks, timedSentenceResets),
+    [computeTracking, timedScope, timedTranscript, timedCharMarks, timedSentenceResets]
   );
 
   const stopTimedHardware = useCallback(() => {
@@ -321,7 +364,8 @@ export default function ReaderStage({
       const track = computeTracking(
         scopeRef.current,
         latestTranscriptRef.current,
-        latestMarksRef.current
+        latestMarksRef.current,
+        latestSentenceResetsRef.current
       );
       const elapsed = ranOutOfTime
         ? totalSecRef.current
@@ -389,6 +433,7 @@ export default function ReaderStage({
     committedTranscriptRef.current = '';
     latestTranscriptRef.current = '';
     latestMarksRef.current = {};
+    latestSentenceResetsRef.current = {};
     runningRef.current = true;
 
     setTimedTotalSeconds(limit);
@@ -397,6 +442,7 @@ export default function ReaderStage({
     setTimedResult(null);
     setTimedTranscript('');
     setTimedCharMarks({});
+    setTimedSentenceResets({});
     setTimedMicStatus('idle');
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -476,8 +522,10 @@ export default function ReaderStage({
     setTimedMicStatus('idle');
     setTimedTranscript('');
     setTimedCharMarks({});
+    setTimedSentenceResets({});
     latestTranscriptRef.current = '';
     latestMarksRef.current = {};
+    latestSentenceResetsRef.current = {};
   };
 
   const handleToggleCharMark = (globalIdx) => {
@@ -485,9 +533,9 @@ export default function ReaderStage({
     const currentStatus = timedTracking.statuses[globalIdx];
     setTimedCharMarks((prev) => {
       const next = { ...prev };
-      if (currentStatus === null) next[globalIdx] = 'ok';
-      else if (currentStatus === 'ok') next[globalIdx] = 'err';
-      else delete next[globalIdx];
+      // Single click turns unread/red -> green, green -> red (no dead clicks on mic-marked chars)
+      if (currentStatus === 'ok') next[globalIdx] = 'err';
+      else next[globalIdx] = 'ok';
       latestMarksRef.current = next;
       return next;
     });
@@ -505,14 +553,22 @@ export default function ReaderStage({
     });
   };
 
-  const handleClearSentenceMarks = (startOffset, endOffset) => {
+  const handleClearSentenceMarks = (sentId, startOffset, endOffset) => {
     if (!timedRunning) return;
+    // Clear any manual marks on this sentence
     setTimedCharMarks((prev) => {
       const next = { ...prev };
       for (let i = startOffset; i <= endOffset; i += 1) {
         delete next[i];
       }
       latestMarksRef.current = next;
+      return next;
+    });
+    // Snapshot current mic transcript length so old mic marks vanish immediately,
+    // and re-reading this sentence aloud will live-track fresh!
+    setTimedSentenceResets((prev) => {
+      const next = { ...prev, [sentId]: latestTranscriptRef.current.length };
+      latestSentenceResetsRef.current = next;
       return next;
     });
   };
@@ -584,6 +640,7 @@ export default function ReaderStage({
                 {[
                   ['full', `全文挑战 (${fullArticleHanziCount}字 · 3分钟)`],
                   ['p1', '第一段 (75秒)'],
+                  ['p2', '第二段 (25秒)'],
                   ['p3', '第三段 (90秒)'],
                   ['p4', '第四段 (65秒)'],
                 ].map(([id, lbl]) => (
@@ -845,7 +902,7 @@ export default function ReaderStage({
                       <button
                         className="btn-secondary"
                         style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => handleClearSentenceMarks(startOffset, endOffset)}
+                        onClick={() => handleClearSentenceMarks(s.id, startOffset, endOffset)}
                       >
                         ↺ 重置本句
                       </button>
