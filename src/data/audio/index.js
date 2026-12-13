@@ -1,0 +1,12 @@
+import c1 from "./chunk_01.js";
+import c2 from "./chunk_02.js";
+import c3 from "./chunk_03.js";
+import c4 from "./chunk_04.js";
+import c5 from "./chunk_05.js";
+import c6 from "./chunk_06.js";
+import c7 from "./chunk_07.js";
+import c8 from "./chunk_08.js";
+import c9 from "./chunk_09.js";
+import c10 from "./chunk_10.js";
+import c11 from "./chunk_11.js";
+export const AUDIO_MAP = { ...c1, ...c2, ...c3, ...c4, ...c5, ...c6, ...c7, ...c8, ...c9, ...c10, ...c11 };
