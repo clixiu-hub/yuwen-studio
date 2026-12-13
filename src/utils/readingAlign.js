@@ -129,14 +129,20 @@ export function pickBestAlternative(resultListItem, targetPassageHanzi) {
   }
 
   let bestTranscript = resultListItem[0]?.transcript || '';
-  let bestScore = -1;
+  let bestScore = -Infinity;
 
-  // Build quick fuzzy-pinyin lookup set of target passage characters for fast scoring
   const targetChars = Array.from(targetPassageHanzi);
   const targetExactSet = new Set(targetChars);
+  const targetPinyinSet = new Set();
   const targetFuzzySet = new Set();
+  const targetAliasSet = new Set();
+
   for (const ch of targetChars) {
+    for (const p of getTonelessReadings(ch)) targetPinyinSet.add(p);
     for (const f of getFuzzyReadings(ch)) targetFuzzySet.add(f);
+    if (SPECIAL_EQUIV[ch]) {
+      for (const alias of SPECIAL_EQUIV[ch]) targetAliasSet.add(alias);
+    }
   }
 
   for (let k = 0; k < resultListItem.length; k += 1) {
@@ -148,22 +154,36 @@ export function pickBestAlternative(resultListItem, targetPassageHanzi) {
     for (let i = 0; i < hz.length; i += 1) {
       const ch = hz[i];
       if (targetExactSet.has(ch)) {
-        score += 3;
+        score += 3.0;
+      } else if (targetAliasSet.has(ch)) {
+        score += 2.6;
       } else {
-        let matched = false;
-        for (const f of getFuzzyReadings(ch)) {
-          if (targetFuzzySet.has(f)) {
-            matched = true;
+        let exactPy = false;
+        for (const p of getTonelessReadings(ch)) {
+          if (targetPinyinSet.has(p)) {
+            exactPy = true;
             break;
           }
         }
-        if (matched) score += 1.5;
+        if (exactPy) {
+          score += 2.5;
+        } else {
+          let fuzzyPy = false;
+          for (const f of getFuzzyReadings(ch)) {
+            if (targetFuzzySet.has(f)) {
+              fuzzyPy = true;
+              break;
+            }
+          }
+          score += fuzzyPy ? 2.0 : -1.2;
+        }
       }
     }
-    // Slight preference for Chrome's higher-ranked alternative on ties
-    const normalized = score / hz.length - k * 0.05;
-    if (normalized > bestScore) {
-      bestScore = normalized;
+
+    // Tiny tie-breaker favoring Chrome's earlier rank only when total match scores tie
+    const totalScore = score - k * 0.1;
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
       bestTranscript = raw;
     }
   }
