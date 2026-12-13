@@ -18,6 +18,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { playAudioKey, playAudioSequence, stopSpeaking, speakChinese } from '../utils/speech';
+import { alignSpokenToTarget, extractHanzi } from '../utils/readingAlign';
 
 // Tokenizes a Chinese sentence into clickable glossary terms + plain text segments
 function tokenizeSentence(text, glossaryKeys) {
@@ -58,60 +59,6 @@ function renderWithComplexPinyin(str, complexPinyinMap, showComplexPinyin) {
     }
     return <span key={idx}>{ch}</span>;
   });
-}
-
-function extractHanzi(str) {
-  return (str || '').replace(/[^\u4e00-\u9fff]/g, '');
-}
-
-// Order-aware character-by-character speech alignment:
-// Matched chars -> GREEN (ok), skipped/mispronounced before furthest match -> RED (err), after -> unread.
-function alignSpokenToTarget(targetText, spokenText) {
-  const t = extractHanzi(targetText);
-  const s = extractHanzi(spokenText);
-  const okSet = new Set();
-  const errSet = new Set();
-  if (!t.length || !s.length) {
-    return { okSet, errSet, furthest: -1, total: t.length };
-  }
-
-  let tIdx = 0;
-  let sIdx = 0;
-  let furthest = -1;
-
-  while (tIdx < t.length && sIdx < s.length) {
-    if (t[tIdx] === s[sIdx]) {
-      okSet.add(tIdx);
-      furthest = Math.max(furthest, tIdx);
-      tIdx += 1;
-      sIdx += 1;
-    } else {
-      // Lookahead in spoken text (extra/filler syllable spoken)
-      const foundInS = s.indexOf(t[tIdx], sIdx + 1);
-      const distS = foundInS !== -1 ? foundInS - sIdx : 999;
-      // Lookahead in target text (child skipped or misread 1–4 chars)
-      const foundInT = t.indexOf(s[sIdx], tIdx + 1);
-      const distT = foundInT !== -1 ? foundInT - tIdx : 999;
-
-      if (distS <= 3 && distS <= distT) {
-        sIdx = foundInS;
-      } else if (distT <= 4) {
-        for (let k = tIdx; k < foundInT; k += 1) errSet.add(k);
-        tIdx = foundInT;
-      } else {
-        errSet.add(tIdx);
-        furthest = Math.max(furthest, tIdx);
-        tIdx += 1;
-        sIdx += 1;
-      }
-    }
-  }
-
-  for (let i = 0; i < furthest; i += 1) {
-    if (!okSet.has(i)) errSet.add(i);
-  }
-
-  return { okSet, errSet, furthest, total: t.length };
 }
 
 function getTimedLimitSeconds(scope) {
@@ -461,7 +408,7 @@ export default function ReaderStage({
           rec.lang = 'zh-CN';
           rec.continuous = true;
           rec.interimResults = true;
-          let segmentFinal = '';
+          let segmentFull = '';
 
           rec.onstart = () => {
             if (runningRef.current) {
@@ -478,8 +425,8 @@ export default function ReaderStage({
               if (ev.results[i].isFinal) rebuiltFinal += piece;
               else interim += piece;
             }
-            segmentFinal = rebuiltFinal;
-            const combined = committedTranscriptRef.current + rebuiltFinal + interim;
+            segmentFull = rebuiltFinal + interim;
+            const combined = committedTranscriptRef.current + segmentFull;
             latestTranscriptRef.current = combined;
             setTimedTranscript(combined);
           };
@@ -491,12 +438,12 @@ export default function ReaderStage({
           };
 
           rec.onend = () => {
-            committedTranscriptRef.current += segmentFinal;
-            segmentFinal = '';
+            committedTranscriptRef.current += segmentFull;
+            segmentFull = '';
             if (runningRef.current) {
               setTimeout(() => {
                 if (runningRef.current) startRecognitionLoop();
-              }, 120);
+              }, 80);
             }
           };
 
@@ -709,9 +656,9 @@ export default function ReaderStage({
               >
                 {timedMicStatus === 'listening' ? (
                   <>
-                    <strong>🎤 麦克风实时追踪中：</strong>
-                    读对的字会自动变<strong style={{ color: '#165b36' }}>绿色</strong>，漏读或读错会变
-                    <strong style={{ color: '#b42318' }}>红色</strong>！
+                    <strong>🎤 麦克风实时追踪中（按普通话读音/拼音比对）：</strong>
+                    读音正确自动变<strong style={{ color: '#165b36' }}>绿色</strong>（同音字均算对），漏读或读错变
+                    <strong style={{ color: '#b42318' }}>红色</strong>；也可随时点字手动微调。
                     <div style={{ marginTop: 4, fontFamily: 'var(--font-serif-cn)' }}>
                       {timedTranscript
                         ? `实时听到：「${timedTranscript.slice(-40)}」`
