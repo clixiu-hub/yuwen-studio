@@ -20,11 +20,12 @@ import ChallengeStage from './components/ChallengeStage';
 import WritingStage from './components/WritingStage';
 import WordBankDrawer from './components/WordBankDrawer';
 import { stopSpeaking } from './utils/speech';
+import { getTodayKey } from './utils/dailyHomeworkGen';
 
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v15';
+export const APP_VERSION = 'v16';
 
 function parseHashRoute() {
   try {
@@ -491,6 +492,18 @@ export default function App() {
       ]
     : [];
 
+  // Daily Homework notification badge: shows remaining tasks today (5 -> 1), disappears once today's 5 tasks are done
+  const todayKey = getTodayKey();
+  const todayCompletedTasks = (dailyRecords || [])
+    .filter((r) => r.dateKey === todayKey)
+    .reduce((maxDone, r) => {
+      const scoreDone = ['t1', 't2', 't3', 't4', 't5'].filter(
+        (k) => r?.scores?.[k] !== null && r?.scores?.[k] !== undefined
+      ).length;
+      return Math.max(maxDone, r?.completedCount ?? scoreDone, scoreDone);
+    }, 0);
+  const todayRemainingTasks = Math.max(0, 5 - todayCompletedTasks);
+
   return (
     <div>
       {/* Sticky Top Header */}
@@ -548,12 +561,18 @@ export default function App() {
               id="open-daily-btn"
               className={`pill-toggle ${activeView === 'daily' ? 'active' : ''}`}
               onClick={handleOpenDaily}
-              title="每日 5 项小作业与家长成绩记录"
+              title={
+                todayRemainingTasks > 0
+                  ? `今日还有 ${todayRemainingTasks} 项小作业待完成`
+                  : '今日 5 项小作业已全部完成！点击查看记录或再练一套'
+              }
             >
               <CalendarCheck size={15} />
               每日小作业
-              {dailyRecords.length > 0 && (
-                <span className="count-badge">{dailyRecords.length}</span>
+              {todayRemainingTasks > 0 && (
+                <span className="count-badge" title={`今日还剩 ${todayRemainingTasks} 项待完成`}>
+                  {todayRemainingTasks}
+                </span>
               )}
             </button>
 

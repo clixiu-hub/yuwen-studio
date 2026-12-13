@@ -21,7 +21,14 @@ export default function LessonIndex({
 }) {
   const readyCount = READY_LESSON_IDS.length;
   const todayKey = getTodayKey();
-  const todayRecord = dailyRecords.find((r) => r.dateKey === todayKey) || null;
+  const todayRecords = dailyRecords.filter((r) => r.dateKey === todayKey);
+  const todayRecord = todayRecords[0] || null;
+  const todayCompletedCount = todayRecords.reduce((maxDone, r) => {
+    const scoreDone = ['t1', 't2', 't3', 't4', 't5'].filter(
+      (k) => r?.scores?.[k] !== null && r?.scores?.[k] !== undefined
+    ).length;
+    return Math.max(maxDone, r?.completedCount ?? scoreDone, scoreDone);
+  }, 0);
   const totalMasteredNew = READY_LESSON_IDS.reduce(
     (sum, id) => sum + (progressByLesson[id]?.masteredNewChars?.length || 0),
     0
@@ -90,12 +97,16 @@ export default function LessonIndex({
               <CalendarCheck size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
               每日小作业 · 5 项随机综合复习
             </span>
-            {todayRecord ? (
+            {todayCompletedCount >= 5 && todayRecord ? (
               <span className="daily-score-badge great">
-                ✓ 今日已打卡 · {todayRecord.overallScore} / 100 分
+                ✓ 今日 5 项已全部完成 · {todayRecord.overallScore} / 100 分
+              </span>
+            ) : todayCompletedCount > 0 && todayRecord ? (
+              <span className="daily-score-badge good">
+                进行中：已完成 {todayCompletedCount}/5 项 · 均分 {todayRecord.overallScore} 分
               </span>
             ) : (
-              <span className="daily-score-badge pending">今日待打卡</span>
+              <span className="daily-score-badge pending">今日待完成（5 项）</span>
             )}
           </div>
           <h2 className="daily-feature-title">
@@ -114,7 +125,11 @@ export default function LessonIndex({
             onClick={onOpenDaily}
           >
             <CalendarCheck size={16} />
-            {todayRecord ? '再练一套 / 查看成绩档案' : '开始今日小作业'}
+            {todayCompletedCount >= 5
+              ? '再练一套 / 查看成绩档案'
+              : todayCompletedCount > 0
+                ? `继续完成今日作业（剩 ${5 - todayCompletedCount} 项）`
+                : '开始今日小作业'}
             <ArrowRight size={15} />
           </button>
           {dailyRecords.length > 0 && (
