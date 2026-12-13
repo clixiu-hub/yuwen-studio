@@ -61,12 +61,23 @@ function renderWithComplexPinyin(str, complexPinyinMap, showComplexPinyin) {
   });
 }
 
-function getTimedLimitSeconds(scope) {
-  if (scope === 'full') return 240; // 4:00 (super relaxed for 321 chars)
-  if (scope === 'p3') return 110;   // 1:50
-  if (scope === 'p1') return 100;   // 1:40
-  if (scope === 'p2') return 35;    // 0:35 for 1-sentence paragraph 2
-  return 75;                        // 1:15 for p4
+function computeTimedLimitSeconds(lesson, scope) {
+  const sents =
+    scope === 'full'
+      ? lesson.paragraphs.flatMap((p) => p.sentences)
+      : (lesson.paragraphs.find((x) => x.id === scope) || lesson.paragraphs[0])?.sentences || [];
+  const count = extractHanzi(sents.map((s) => s.text).join('')).length;
+  if (scope === 'full') {
+    if (lesson.isPoetry) return Math.max(75, Math.ceil(count / 1.0 / 5) * 5);
+    return Math.max(90, Math.ceil((count / 1.35) / 10) * 10);
+  }
+  if (lesson.isPoetry) return 35;
+  return Math.max(35, Math.ceil((count / 1.2) / 5) * 5);
+}
+
+function formatScopeDuration(sec) {
+  if (sec >= 120 && sec % 60 === 0) return `${sec / 60}分钟`;
+  return `${sec}秒`;
 }
 
 function formatClock(sec) {
@@ -85,6 +96,8 @@ export default function ReaderStage({
   onUpdateBestReadScore,
   onNextStage,
 }) {
+  const defaultLimit = useMemo(() => computeTimedLimitSeconds(lesson, 'full'), [lesson]);
+
   // 'paragraph' | 'full' | 'timed'
   const [viewMode, setViewMode] = useState('paragraph');
   const [paraIdx, setParaIdx] = useState(0);
@@ -102,8 +115,8 @@ export default function ReaderStage({
   // Timed Reading Aloud Challenge state
   const [timedScope, setTimedScope] = useState('full');
   const [timedRunning, setTimedRunning] = useState(false);
-  const [timedTotalSeconds, setTimedTotalSeconds] = useState(240);
-  const [timedSecondsLeft, setTimedSecondsLeft] = useState(240);
+  const [timedTotalSeconds, setTimedTotalSeconds] = useState(defaultLimit);
+  const [timedSecondsLeft, setTimedSecondsLeft] = useState(defaultLimit);
   const [timedMicStatus, setTimedMicStatus] = useState('idle'); // 'idle' | 'listening' | 'blocked' | 'unsupported'
   const [timedTranscript, setTimedTranscript] = useState('');
   const [timedCharMarks, setTimedCharMarks] = useState({});
@@ -115,7 +128,7 @@ export default function ReaderStage({
   const recognitionRef = useRef(null);
   const runningRef = useRef(false);
   const startedAtRef = useRef(null);
-  const totalSecRef = useRef(240);
+  const totalSecRef = useRef(defaultLimit);
   const committedTranscriptRef = useRef('');
   const latestTranscriptRef = useRef('');
   const latestMarksRef = useRef({});
@@ -426,7 +439,7 @@ export default function ReaderStage({
     handleStopAudio();
     stopTimedHardware();
 
-    const limit = getTimedLimitSeconds(timedScope);
+    const limit = computeTimedLimitSeconds(lesson, timedScope);
     scopeRef.current = timedScope;
     totalSecRef.current = limit;
     startedAtRef.current = Date.now();
@@ -595,7 +608,22 @@ export default function ReaderStage({
   };
 
   const renderTimedMode = () => {
-    const limitSec = getTimedLimitSeconds(timedScope);
+    const limitSec = computeTimedLimitSeconds(lesson, timedScope);
+    const fullLimitSec = computeTimedLimitSeconds(lesson, 'full');
+    const scopeOptions = [
+      [
+        'full',
+        `${lesson.isPoetry ? '三首连背' : '全文挑战'} (${fullArticleHanziCount}字 · ${formatScopeDuration(fullLimitSec)})`,
+      ],
+      ...lesson.paragraphs.map((p) => {
+        const shortLabel = p.poemTitle
+          ? `《${p.poemTitle.replace(/\s+/g, '')}》`
+          : p.sceneTitle.split('·')[0].trim();
+        const sec = computeTimedLimitSeconds(lesson, p.id);
+        return [p.id, `${shortLabel} (${formatScopeDuration(sec)})`];
+      }),
+    ];
+
     const pct = timedRunning
       ? Math.max(0, Math.min(100, (timedSecondsLeft / timedTotalSeconds) * 100))
       : 100;
@@ -614,9 +642,11 @@ export default function ReaderStage({
         <div className="timed-banner">
           <div className="timed-banner-header">
             <div>
-              <span className="unit-tag">⏱ 限时朗读打分 · 逐字变色追踪（满分 100 分）</span>
+              <span className="unit-tag">
+                ⏱ {lesson.isPoetry ? '限时诵读打分' : '限时朗读打分'} · 逐字变色追踪（满分 100 分）
+              </span>
               <h3 style={{ margin: '6px 0 4px', fontFamily: 'var(--font-serif-cn)', fontSize: 21 }}>
-                大声读出课文，读对变绿、读错变红！
+                大声读出{lesson.isPoetry ? '古诗' : '课文'}，读对变绿、读错变红！
               </h3>
               <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
                 严格按实际读对的字数与时间节奏打分（读多少算多少，绝不给虚高分）。
@@ -644,13 +674,7 @@ export default function ReaderStage({
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
                   朗读范围：
                 </span>
-                {[
-                  ['full', `全文挑战 (${fullArticleHanziCount}字 · 4分钟)`],
-                  ['p1', '第一段 (100秒)'],
-                  ['p2', '第二段 (35秒)'],
-                  ['p3', '第三段 (110秒)'],
-                  ['p4', '第四段 (75秒)'],
-                ].map(([id, lbl]) => (
+                {scopeOptions.map(([id, lbl]) => (
                   <button
                     key={id}
                     className={`btn-secondary ${timedScope === id ? 'active' : ''}`}
@@ -1038,14 +1062,24 @@ export default function ReaderStage({
 
               return (
                 <div key={para.id} className="paragraph-block">
-                  <div className="scene-label-row">
-                    <span className="scene-label">
-                      {para.sceneTitle}
-                      {showEnglish && ` · ${para.sceneEn}`}
-                    </span>
-                  </div>
+                  {lesson.isPoetry && para.poemTitle ? (
+                    <div className="poem-header-block">
+                      <h3 className="poem-title-cn">{para.poemTitle}</h3>
+                      <p className="poem-author-cn">
+                        {para.poemAuthor}
+                        {showEnglish && para.sceneEn ? ` · ${para.sceneEn}` : ''}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="scene-label-row">
+                      <span className="scene-label">
+                        {para.sceneTitle}
+                        {showEnglish && ` · ${para.sceneEn}`}
+                      </span>
+                    </div>
+                  )}
 
-                  <p className="paragraph-body">
+                  <p className={`paragraph-body ${lesson.isPoetry ? 'poetry-body' : ''}`}>
                     {para.sentences.map((sentence) => {
                       const hasSpot = Boolean(sentence.spotlightId);
                       const isSpotOpen = hasSpot && openSpotId === sentence.spotlightId;

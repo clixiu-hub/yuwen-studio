@@ -14,7 +14,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { playAudioKey, speakChinese } from '../utils/speech';
-import { HANZI_DATA } from '../data/hanziData';
+import { ALL_HANZI_DATA } from '../data/hanziRegistry';
 
 export default function WritingStage({
   lesson,
@@ -25,7 +25,8 @@ export default function WritingStage({
   onSaveJournalEntry,
   onDeleteJournalEntry,
 }) {
-  const [activeTab, setActiveTab] = useState('hanzi'); // 'hanzi' | 'composition'
+  const hasWritingChars = (lesson.writingChars?.length || 0) > 0;
+  const [activeTab, setActiveTab] = useState(hasWritingChars ? 'hanzi' : 'composition');
 
   // --- Part A: Tianzige Hanzi Writer State ---
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -35,7 +36,7 @@ export default function WritingStage({
 
   const svgHostRef = useRef(null);
   const writerRef = useRef(null);
-  const activeItem = lesson.writingChars[selectedIdx];
+  const activeItem = hasWritingChars ? lesson.writingChars[selectedIdx] : null;
 
   useEffect(() => {
     if (activeTab !== 'hanzi' || !svgHostRef.current || !activeItem) return;
@@ -49,7 +50,7 @@ export default function WritingStage({
           : `听写模式：请默写出“${activeItem.dictationPrompt} (${activeItem.pinyin})”中的汉字！`
     );
 
-    const charJson = HANZI_DATA[activeItem.char];
+    const charJson = ALL_HANZI_DATA[activeItem.char];
     setStrokeCount(charJson?.strokes?.length || null);
 
     const writer = HanziWriter.create(svgHostRef.current, activeItem.char, {
@@ -68,7 +69,7 @@ export default function WritingStage({
       showHintAfterMisses: 2,
       highlightOnComplete: true,
       charDataLoader: (char, onComplete, onError) => {
-        const localData = HANZI_DATA[char];
+        const localData = ALL_HANZI_DATA[char];
         if (localData) {
           onComplete(localData);
         } else {
@@ -174,36 +175,45 @@ export default function WritingStage({
     <section className="stage-panel" aria-label="写字与小练笔">
       <div className="section-heading">
         <div>
-          <h2>写字与小练笔 · 笔顺听写 + 创意表达</h2>
+          <h2>
+            {hasWritingChars ? '写字与小练笔 · 笔顺听写 + 创意表达' : '小练笔 · 读后创意表达'}
+          </h2>
           <p>
-            一边攻克课本第 4 页全部 13 个一类字（支持 iPad 手写/鼠标描红与盲写听写），一边学以致用写写自己的学校。
-            {showEnglish && ' — Practice all 13 required writing characters and apply Lesson 1 phrasing to your own school.'}
+            {hasWritingChars
+              ? `一边攻克本课全部 ${lesson.writingChars.length} 个一类字（支持 iPad 手写/鼠标描红与盲写听写），一边学以致用写一段小短文。`
+              : '本课是略读课文，不用写一类字，直接用学到的好词好句来写一段属于自己的小故事吧！'}
+            {showEnglish &&
+              (hasWritingChars
+                ? ` — Practice all ${lesson.writingChars.length} required writing characters and apply this lesson’s phrasing.`
+                : ' — Extensive-reading lesson: jump straight into creative writing with your new expressions!')}
           </p>
         </div>
       </div>
 
       {/* Mode Switcher */}
       <div className="subtab-row">
-        <button
-          id="writing-tab-hanzi"
-          className={`btn-secondary ${activeTab === 'hanzi' ? 'active' : ''}`}
-          onClick={() => setActiveTab('hanzi')}
-        >
-          <PenTool size={15} /> 田字格写字与听写 ({masteredChars.length}/{lesson.writingChars.length})
-        </button>
+        {hasWritingChars && (
+          <button
+            id="writing-tab-hanzi"
+            className={`btn-secondary ${activeTab === 'hanzi' ? 'active' : ''}`}
+            onClick={() => setActiveTab('hanzi')}
+          >
+            <PenTool size={15} /> 田字格写字与听写 ({masteredChars.length}/{lesson.writingChars.length})
+          </button>
+        )}
         <button
           id="writing-tab-composition"
           className={`btn-secondary ${activeTab === 'composition' ? 'active' : ''}`}
           onClick={() => setActiveTab('composition')}
         >
-          <BookOpen size={15} /> 小练笔：我的学校 ({journalEntries.length} 篇习作)
+          <BookOpen size={15} /> {studio.tabTitleZh || '小练笔：我的学校'} ({journalEntries.length} 篇习作)
         </button>
       </div>
 
       {/* PART A: Tianzige Hanzi Studio */}
-      {activeTab === 'hanzi' && (
+      {activeTab === 'hanzi' && hasWritingChars && activeItem && (
         <div className="challenge-card">
-          {/* 13 Characters Selector */}
+          {/* Characters Selector */}
           <div className="char-selector-strip" role="tablist" aria-label="本课生字列表">
             {lesson.writingChars.map((item, idx) => {
               const isDone = masteredChars.includes(item.char);
@@ -289,7 +299,7 @@ export default function WritingStage({
               </div>
             </div>
 
-            {/* Right: Character Knowledge & Exam Pitfalls */}
+            {/* Right: Character Knowledge */}
             <div className="char-detail-panel">
               <div className="char-detail-head">
                 <div className="char-big-meta">
@@ -366,7 +376,7 @@ export default function WritingStage({
         </div>
       )}
 
-      {/* PART B: Guided Mini-Writing Studio (我的学校) */}
+      {/* PART B: Guided Mini-Writing Studio */}
       {activeTab === 'composition' && (
         <div className="challenge-card writing-builder">
           <div>
@@ -390,7 +400,9 @@ export default function WritingStage({
 
           {/* Scene & Time Pickers */}
           <div>
-            <div className="chip-group-label">1. 选择一个你熟悉的校园场景（课本第 4 页）</div>
+            <div className="chip-group-label">
+              {studio.placeLabelZh || '1. 选择一个你熟悉的场景'}
+            </div>
             <div className="chip-row">
               {studio.places.map((p) => (
                 <button
@@ -405,7 +417,9 @@ export default function WritingStage({
           </div>
 
           <div>
-            <div className="chip-group-label">2. 选择一个时刻</div>
+            <div className="chip-group-label">
+              {studio.timeLabelZh || '2. 选择一个时刻'}
+            </div>
             <div className="chip-row">
               {studio.times.map((t) => (
                 <button
@@ -425,18 +439,20 @@ export default function WritingStage({
               3. 点一点“新鲜感词句加速器”，把本课好词好句放进你的段落里：
             </div>
             <div className="chip-row">
-              {studio.boostChips.map((chip) => {
-                const keyText = chip.text.replace(/……/g, '');
+              {(studio.boostChips || []).map((chip) => {
+                const chipText = typeof chip === 'string' ? chip : chip.text;
+                const chipHint = typeof chip === 'string' ? '' : chip.hint;
+                const keyText = chipText.replace(/……/g, '');
                 const isUsed = draft.includes(keyText);
                 return (
                   <button
-                    key={chip.text}
+                    key={chipText}
                     className={`boost-chip ${isUsed ? 'used' : ''}`}
-                    onClick={() => insertBoostChip(chip.text)}
-                    title={chip.hint}
+                    onClick={() => insertBoostChip(chipText)}
+                    title={chipHint}
                   >
                     {isUsed ? <Check size={13} /> : <Sparkles size={12} />}
-                    {chip.text}
+                    {chipText}
                   </button>
                 );
               })}
@@ -471,14 +487,14 @@ export default function WritingStage({
                 style={{ marginBottom: 12, background: 'var(--bg-sage-tint)', borderLeftColor: 'var(--brand-green)' }}
               >
                 <div className="exam-tip-title" style={{ color: 'var(--brand-green)' }}>
-                  示范片段（学习用“十分安静”和“好像都在……”写画面）
+                  小范例参考
                 </div>
                 <p style={{ margin: 0, fontFamily: 'var(--font-serif-cn)', fontSize: 15.5 }}>
-                  {studio.modelSampleZh}
+                  {studio.modelSampleZh || studio.sampleZh}
                 </p>
-                {showEnglish && (
+                {showEnglish && (studio.modelSampleEn || studio.sampleEn) && (
                   <p style={{ margin: '5px 0 0', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                    {studio.modelSampleEn}
+                    {studio.modelSampleEn || studio.sampleEn}
                   </p>
                 )}
               </div>

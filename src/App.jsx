@@ -6,81 +6,198 @@ import {
   BookOpen,
   Award,
   PenTool,
+  LayoutGrid,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
-import { lesson1 } from './data/lesson1';
+import { LESSONS_BY_ID, READY_LESSON_IDS } from './data/lessonsIndex';
+import LessonIndex from './components/LessonIndex';
 import WarmupStage from './components/WarmupStage';
 import ReaderStage from './components/ReaderStage';
 import ChallengeStage from './components/ChallengeStage';
 import WritingStage from './components/WritingStage';
 import WordBankDrawer from './components/WordBankDrawer';
+import { stopSpeaking } from './utils/speech';
 
-const STORAGE_KEY = 'yuwen_studio_g3s1_l1_v1';
+const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
+const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 
-function loadSavedState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+function emptyLessonProgress() {
+  return {
+    masteredNewChars: [],
+    masteredChars: [],
+    challengeStats: {
+      wordMeaning: false,
+      collocations: false,
+      lookAlikes: false,
+      comprehension: false,
+    },
+    journalEntries: [],
+    bestReadScore: null,
+  };
 }
 
-const STAGES = [
-  { id: 'warmup', num: '01', title: '先认生字', sub: '10 个新字 · 看图组词' },
-  { id: 'reader', num: '02', title: '课文精读', sub: '分段读 · 限时朗读打分' },
-  { id: 'challenge', num: '03', title: '词句小游戏', sub: '词义猜猜 · 搭配 · 辨字' },
-  { id: 'writing', num: '04', title: '写字与练笔', sub: '田字格写字 · 我的学校' },
-];
+function loadInitialStore() {
+  try {
+    const raw = localStorage.getItem(MULTI_STORAGE_KEY);
+    if (raw) {
+      return JSON.parse(raw);
+    }
+    // Seamlessly migrate existing Lesson 1 progress so the user loses nothing
+    const legacyRaw = localStorage.getItem(LEGACY_L1_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      return {
+        showEnglish: legacy.showEnglish ?? true,
+        savedWords: legacy.savedWords || [],
+        progressByLesson: {
+          'g3s1-l1': {
+            ...emptyLessonProgress(),
+            masteredNewChars: legacy.masteredNewChars || [],
+            masteredChars: legacy.masteredChars || [],
+            challengeStats: {
+              ...emptyLessonProgress().challengeStats,
+              ...(legacy.challengeStats || {}),
+            },
+            journalEntries: legacy.journalEntries || [],
+            bestReadScore: legacy.bestReadScore ?? null,
+          },
+        },
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return {
+    showEnglish: true,
+    savedWords: [],
+    progressByLesson: {},
+  };
+}
 
 export default function App() {
-  const saved = loadSavedState();
+  const initial = loadInitialStore();
 
+  // null = Course Index Home (📚 课文目录), or a lesson id like 'g3s1-l1'
+  const [activeLessonId, setActiveLessonId] = useState(null);
   const [activeStage, setActiveStage] = useState('warmup');
-  const [showEnglish, setShowEnglish] = useState(saved?.showEnglish ?? true);
+  const [showEnglish, setShowEnglish] = useState(initial.showEnglish ?? true);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const [masteredNewChars, setMasteredNewChars] = useState(saved?.masteredNewChars || []);
-  const [masteredChars, setMasteredChars] = useState(saved?.masteredChars || []);
-  const [savedWords, setSavedWords] = useState(saved?.savedWords || []);
-  const [challengeStats, setChallengeStats] = useState({
-    wordMeaning: false,
-    collocations: false,
-    lookAlikes: false,
-    comprehension: false,
-    ...(saved?.challengeStats || {}),
-  });
-  const [journalEntries, setJournalEntries] = useState(saved?.journalEntries || []);
-  const [bestReadScore, setBestReadScore] = useState(saved?.bestReadScore ?? null);
+  const [savedWords, setSavedWords] = useState(initial.savedWords || []);
+  const [progressByLesson, setProgressByLesson] = useState(initial.progressByLesson || {});
 
   useEffect(() => {
     try {
       localStorage.setItem(
-        STORAGE_KEY,
+        MULTI_STORAGE_KEY,
         JSON.stringify({
           showEnglish,
-          masteredNewChars,
-          masteredChars,
           savedWords,
-          challengeStats,
-          journalEntries,
-          bestReadScore,
+          progressByLesson,
         })
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [showEnglish, masteredNewChars, masteredChars, savedWords, challengeStats, journalEntries, bestReadScore]);
+  }, [showEnglish, savedWords, progressByLesson]);
 
-  const handleToggleMasteredNewChar = useCallback((id) => {
-    setMasteredNewChars((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+  const activeLesson = activeLessonId ? LESSONS_BY_ID[activeLessonId] : null;
+  const lessonProgress = activeLessonId
+    ? { ...emptyLessonProgress(), ...(progressByLesson[activeLessonId] || {}) }
+    : emptyLessonProgress();
+
+  const updateLessonProgress = useCallback((lessonId, updater) => {
+    setProgressByLesson((prev) => {
+      const current = { ...emptyLessonProgress(), ...(prev[lessonId] || {}) };
+      const next = updater(current);
+      return { ...prev, [lessonId]: next };
+    });
   }, []);
 
-  const handleMarkCharMastered = useCallback((char) => {
-    setMasteredChars((prev) => (prev.includes(char) ? prev : [...prev, char]));
+  const handleOpenLesson = useCallback((lessonId) => {
+    stopSpeaking();
+    setActiveLessonId(lessonId);
+    setActiveStage('warmup');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const handleGoHome = useCallback(() => {
+    stopSpeaking();
+    setActiveLessonId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleToggleMasteredNewChar = useCallback(
+    (charId) => {
+      if (!activeLessonId) return;
+      updateLessonProgress(activeLessonId, (curr) => ({
+        ...curr,
+        masteredNewChars: curr.masteredNewChars.includes(charId)
+          ? curr.masteredNewChars.filter((item) => item !== charId)
+          : [...curr.masteredNewChars, charId],
+      }));
+    },
+    [activeLessonId, updateLessonProgress]
+  );
+
+  const handleMarkCharMastered = useCallback(
+    (char) => {
+      if (!activeLessonId) return;
+      updateLessonProgress(activeLessonId, (curr) => ({
+        ...curr,
+        masteredChars: curr.masteredChars.includes(char)
+          ? curr.masteredChars
+          : [...curr.masteredChars, char],
+      }));
+    },
+    [activeLessonId, updateLessonProgress]
+  );
+
+  const handleUpdateChallengeStats = useCallback(
+    (key, val) => {
+      if (!activeLessonId) return;
+      updateLessonProgress(activeLessonId, (curr) => ({
+        ...curr,
+        challengeStats: { ...curr.challengeStats, [key]: val },
+      }));
+    },
+    [activeLessonId, updateLessonProgress]
+  );
+
+  const handleUpdateBestReadScore = useCallback(
+    (score) => {
+      if (!activeLessonId) return;
+      updateLessonProgress(activeLessonId, (curr) => ({
+        ...curr,
+        bestReadScore:
+          curr.bestReadScore === null || score > curr.bestReadScore ? score : curr.bestReadScore,
+      }));
+    },
+    [activeLessonId, updateLessonProgress]
+  );
+
+  const handleSaveJournalEntry = useCallback(
+    (entry) => {
+      if (!activeLessonId) return;
+      updateLessonProgress(activeLessonId, (curr) => ({
+        ...curr,
+        journalEntries: [entry, ...curr.journalEntries],
+      }));
+    },
+    [activeLessonId, updateLessonProgress]
+  );
+
+  const handleDeleteJournalEntry = useCallback(
+    (id) => {
+      if (!activeLessonId) return;
+      updateLessonProgress(activeLessonId, (curr) => ({
+        ...curr,
+        journalEntries: curr.journalEntries.filter((e) => e.id !== id),
+      }));
+    },
+    [activeLessonId, updateLessonProgress]
+  );
 
   const handleToggleSaveWord = useCallback((entry) => {
     setSavedWords((prev) => {
@@ -93,26 +210,67 @@ export default function App() {
     setSavedWords((prev) => prev.filter((w) => w.word !== word));
   }, []);
 
-  const handleUpdateChallengeStats = useCallback((key, val) => {
-    setChallengeStats((prev) => ({ ...prev, [key]: val }));
-  }, []);
+  const completedChallenges = Object.values(lessonProgress.challengeStats || {}).filter(
+    Boolean
+  ).length;
 
-  const handleSaveJournalEntry = useCallback((entry) => {
-    setJournalEntries((prev) => [entry, ...prev]);
-  }, []);
+  const currentIdx = activeLessonId ? READY_LESSON_IDS.indexOf(activeLessonId) : -1;
+  const prevLessonId = currentIdx > 0 ? READY_LESSON_IDS[currentIdx - 1] : null;
+  const nextLessonId =
+    currentIdx >= 0 && currentIdx < READY_LESSON_IDS.length - 1
+      ? READY_LESSON_IDS[currentIdx + 1]
+      : null;
 
-  const handleDeleteJournalEntry = useCallback((id) => {
-    setJournalEntries((prev) => prev.filter((e) => e.id !== id));
-  }, []);
-
-  const completedChallenges = Object.values(challengeStats).filter(Boolean).length;
+  const stages = activeLesson
+    ? [
+        {
+          id: 'warmup',
+          num: '01',
+          title: '先认生字',
+          sub: `${activeLesson.newCharacters.length} 个新字 · 听音组词`,
+        },
+        {
+          id: 'reader',
+          num: '02',
+          title: activeLesson.isPoetry ? '古诗品读' : '课文精读',
+          sub: activeLesson.isPoetry ? '逐首赏析 · 限时背诵' : '分段读 · 限时朗读打分',
+        },
+        {
+          id: 'challenge',
+          num: '03',
+          title: '词句小游戏',
+          sub: activeLesson.isPoetry ? '词义猜猜 · 诗句连线' : '词义猜猜 · 搭配 · 辨字',
+        },
+        {
+          id: 'writing',
+          num: '04',
+          title: activeLesson.writingChars.length > 0 ? '写字与练笔' : '读后小练笔',
+          sub:
+            activeLesson.writingChars.length > 0
+              ? `${activeLesson.writingChars.length} 个一类字 · 练笔`
+              : '创意短文写作',
+        },
+      ]
+    : [];
 
   return (
     <div>
       {/* Sticky Top Header */}
       <header className="app-header">
         <div className="header-inner">
-          <div className="brand-lockup">
+          <div
+            className="brand-lockup clickable"
+            onClick={handleGoHome}
+            role="button"
+            tabIndex={0}
+            title="返回课文目录"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleGoHome();
+              }
+            }}
+          >
             <div className="brand-seal" aria-hidden="true">
               语
             </div>
@@ -123,6 +281,18 @@ export default function App() {
           </div>
 
           <div className="header-actions">
+            {activeLesson && (
+              <button
+                id="back-to-index-btn"
+                className="pill-toggle active"
+                onClick={handleGoHome}
+                title="切换其他课文"
+              >
+                <LayoutGrid size={15} />
+                课文目录
+              </button>
+            )}
+
             <button
               id="bilingual-toggle"
               className={`pill-toggle ${showEnglish ? 'active' : ''}`}
@@ -147,142 +317,167 @@ export default function App() {
       </header>
 
       <main className="main-shell">
-        {/* Lesson Hero Card */}
-        <section className="lesson-hero" aria-label="课文导览">
-          <div className="lesson-hero-copy">
-            <div className="lesson-meta-row">
-              <span className="unit-tag">
-                {lesson1.unitNumber} · {lesson1.unitTheme} · 第 {lesson1.lessonNumber} 课
-              </span>
-              <span className="author-tag">作者：{lesson1.author}</span>
-            </div>
-
-            <h1 className="lesson-h1">{lesson1.title}</h1>
-            {showEnglish && <p className="lesson-title-en">{lesson1.titleEn}</p>}
-
-            <div className="unit-goal-box">
-              <div className="unit-goal-label">本课阅读小目标</div>
-              <p className="unit-goal-zh">{lesson1.unitGoalZh}</p>
-              {showEnglish && <p className="unit-goal-en">{lesson1.unitGoalEn}</p>}
-            </div>
-
-            <div className="progress-strip">
-              <span className="progress-stat">
-                <Sparkles size={15} color="var(--brand-amber)" />
-                认识新字 <strong>{masteredNewChars.length}/{lesson1.newCharacters.length}</strong>
-              </span>
-              {bestReadScore !== null && (
-                <span className="progress-stat">
-                  <BookOpen size={15} color="var(--brand-green)" />
-                  朗读最高分 <strong>{bestReadScore}/100</strong>
-                </span>
-              )}
-              <span className="progress-stat">
-                <Award size={15} color="var(--brand-green)" />
-                小游戏 <strong>{completedChallenges}/4</strong>
-              </span>
-              <span className="progress-stat">
-                <PenTool size={15} color="var(--brand-terracotta)" />
-                会写汉字 <strong>{masteredChars.length}/{lesson1.writingChars.length}</strong>
-              </span>
-            </div>
-          </div>
-
-          <div className="lesson-hero-art">
-            <img
-              src={lesson1.heroImage}
-              alt="大青树下的小学水彩插画：粗壮的大青树上挂着古老铜钟，窗边有松鼠和蝴蝶听同学们读课文"
-            />
-          </div>
-        </section>
-
-        {/* 4-Stage Navigation */}
-        <nav className="stage-nav" aria-label="学习阶段切换">
-          {STAGES.map((stage) => (
-            <button
-              key={stage.id}
-              id={`stage-tab-${stage.id}`}
-              className={`stage-tab ${activeStage === stage.id ? 'active' : ''}`}
-              onClick={() => setActiveStage(stage.id)}
-            >
-              <span className="stage-num">{stage.num}</span>
-              <span className="stage-tab-text">
-                <div className="stage-tab-title">{stage.title}</div>
-                <div className="stage-tab-sub">{stage.sub}</div>
-              </span>
-            </button>
-          ))}
-        </nav>
-
-        {/* Active Stage Panel */}
-        {activeStage === 'warmup' && (
-          <WarmupStage
-            lesson={lesson1}
+        {!activeLesson ? (
+          <LessonIndex
             showEnglish={showEnglish}
-            masteredChars={masteredNewChars}
-            onToggleMastered={handleToggleMasteredNewChar}
-            savedWords={savedWords}
-            onToggleSaveWord={handleToggleSaveWord}
-            onNextStage={() => setActiveStage('reader')}
+            progressByLesson={progressByLesson}
+            onSelectLesson={handleOpenLesson}
           />
-        )}
+        ) : (
+          <>
+            {/* Lesson Hero Card */}
+            <section className="lesson-hero" aria-label="课文导览">
+              <div className="lesson-hero-copy">
+                <div className="lesson-meta-row">
+                  <span className="unit-tag">
+                    {activeLesson.unitNumber} · {activeLesson.unitTheme} · 第 {activeLesson.lessonNumber} 课
+                  </span>
+                  <span className="author-tag">作者：{activeLesson.author}</span>
+                </div>
 
-        {activeStage === 'reader' && (
-          <ReaderStage
-            lesson={lesson1}
-            showEnglish={showEnglish}
-            savedWords={savedWords}
-            onToggleSaveWord={handleToggleSaveWord}
-            bestReadScore={bestReadScore}
-            onUpdateBestReadScore={(score) =>
-              setBestReadScore((prev) => (prev === null || score > prev ? score : prev))
-            }
-            onNextStage={() => setActiveStage('challenge')}
-          />
-        )}
+                <h1 className="lesson-h1">{activeLesson.title}</h1>
+                {showEnglish && <p className="lesson-title-en">{activeLesson.titleEn}</p>}
 
-        {activeStage === 'challenge' && (
-          <ChallengeStage
-            lesson={lesson1}
-            showEnglish={showEnglish}
-            challengeStats={challengeStats}
-            onUpdateChallengeStats={handleUpdateChallengeStats}
-            onNextStage={() => setActiveStage('writing')}
-          />
-        )}
+                <div className="unit-goal-box">
+                  <div className="unit-goal-label">本课阅读小目标</div>
+                  <p className="unit-goal-zh">{activeLesson.unitGoalZh}</p>
+                  {showEnglish && <p className="unit-goal-en">{activeLesson.unitGoalEn}</p>}
+                </div>
 
-        {activeStage === 'writing' && (
-          <WritingStage
-            lesson={lesson1}
-            showEnglish={showEnglish}
-            masteredChars={masteredChars}
-            onMarkCharMastered={handleMarkCharMastered}
-            journalEntries={journalEntries}
-            onSaveJournalEntry={handleSaveJournalEntry}
-            onDeleteJournalEntry={handleDeleteJournalEntry}
-          />
-        )}
-
-        {/* Textbook Expansion Roadmap Footer */}
-        <footer className="roadmap-banner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BookOpen size={18} color="var(--brand-green)" />
-            <div>
-              <div style={{ fontFamily: 'var(--font-serif-cn)', fontWeight: 700, fontSize: 15 }}>
-                三年级上册 · 后续课文扩展位
+                <div className="progress-strip">
+                  <span className="progress-stat">
+                    <Sparkles size={15} color="var(--brand-amber)" />
+                    认识新字{' '}
+                    <strong>
+                      {lessonProgress.masteredNewChars.length}/{activeLesson.newCharacters.length}
+                    </strong>
+                  </span>
+                  {lessonProgress.bestReadScore !== null && (
+                    <span className="progress-stat">
+                      <BookOpen size={15} color="var(--brand-green)" />
+                      朗读最高分 <strong>{lessonProgress.bestReadScore}/100</strong>
+                    </span>
+                  )}
+                  <span className="progress-stat">
+                    <Award size={15} color="var(--brand-green)" />
+                    小游戏 <strong>{completedChallenges}/4</strong>
+                  </span>
+                  {activeLesson.writingChars.length > 0 && (
+                    <span className="progress-stat">
+                      <PenTool size={15} color="var(--brand-terracotta)" />
+                      会写汉字{' '}
+                      <strong>
+                        {lessonProgress.masteredChars.length}/{activeLesson.writingChars.length}
+                      </strong>
+                    </span>
+                  )}
+                </div>
               </div>
-              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                第一课体验满意后，可按相同结构快速加入后续课文与古诗精讲模块
-              </div>
-            </div>
-          </div>
 
-          <div className="roadmap-items">
-            <span className="roadmap-pill next">下一站：第 4 课《古诗三首》古诗意境工坊</span>
-            <span className="roadmap-pill">第 2 课《花的学校》</span>
-            <span className="roadmap-pill">第 10 课《在牛肚子里旅行》</span>
-          </div>
-        </footer>
+              <div className="lesson-hero-art">
+                <img src={activeLesson.heroImage} alt={`${activeLesson.title} 主题水彩插画`} />
+              </div>
+            </section>
+
+            {/* 4-Stage Navigation */}
+            <nav className="stage-nav" aria-label="学习阶段切换">
+              {stages.map((stage) => (
+                <button
+                  key={stage.id}
+                  id={`stage-tab-${stage.id}`}
+                  className={`stage-tab ${activeStage === stage.id ? 'active' : ''}`}
+                  onClick={() => {
+                    stopSpeaking();
+                    setActiveStage(stage.id);
+                  }}
+                >
+                  <span className="stage-num">{stage.num}</span>
+                  <span className="stage-tab-text">
+                    <div className="stage-tab-title">{stage.title}</div>
+                    <div className="stage-tab-sub">{stage.sub}</div>
+                  </span>
+                </button>
+              ))}
+            </nav>
+
+            {/* Active Stage Panel (keyed by lesson id for clean per-lesson resets) */}
+            {activeStage === 'warmup' && (
+              <WarmupStage
+                key={`warmup-${activeLesson.id}`}
+                lesson={activeLesson}
+                showEnglish={showEnglish}
+                masteredChars={lessonProgress.masteredNewChars}
+                onToggleMastered={handleToggleMasteredNewChar}
+                savedWords={savedWords}
+                onToggleSaveWord={handleToggleSaveWord}
+                onNextStage={() => setActiveStage('reader')}
+              />
+            )}
+
+            {activeStage === 'reader' && (
+              <ReaderStage
+                key={`reader-${activeLesson.id}`}
+                lesson={activeLesson}
+                showEnglish={showEnglish}
+                savedWords={savedWords}
+                onToggleSaveWord={handleToggleSaveWord}
+                bestReadScore={lessonProgress.bestReadScore}
+                onUpdateBestReadScore={handleUpdateBestReadScore}
+                onNextStage={() => setActiveStage('challenge')}
+              />
+            )}
+
+            {activeStage === 'challenge' && (
+              <ChallengeStage
+                key={`challenge-${activeLesson.id}`}
+                lesson={activeLesson}
+                showEnglish={showEnglish}
+                challengeStats={lessonProgress.challengeStats}
+                onUpdateChallengeStats={handleUpdateChallengeStats}
+                onNextStage={() => setActiveStage('writing')}
+              />
+            )}
+
+            {activeStage === 'writing' && (
+              <WritingStage
+                key={`writing-${activeLesson.id}`}
+                lesson={activeLesson}
+                showEnglish={showEnglish}
+                masteredChars={lessonProgress.masteredChars}
+                onMarkCharMastered={handleMarkCharMastered}
+                journalEntries={lessonProgress.journalEntries}
+                onSaveJournalEntry={handleSaveJournalEntry}
+                onDeleteJournalEntry={handleDeleteJournalEntry}
+              />
+            )}
+
+            {/* Quick Lesson Switcher Footer */}
+            <footer className="roadmap-banner">
+              <button className="btn-secondary" onClick={handleGoHome}>
+                <LayoutGrid size={15} /> 返回全部课文目录
+              </button>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {prevLessonId && (
+                  <button
+                    className="btn-secondary"
+                    onClick={() => handleOpenLesson(prevLessonId)}
+                  >
+                    <ChevronLeft size={15} /> 上一课：{LESSONS_BY_ID[prevLessonId].title}
+                  </button>
+                )}
+                {nextLessonId && (
+                  <button
+                    className="btn-primary"
+                    onClick={() => handleOpenLesson(nextLessonId)}
+                  >
+                    下一课：{LESSONS_BY_ID[nextLessonId].title} <ChevronRight size={15} />
+                  </button>
+                )}
+              </div>
+            </footer>
+          </>
+        )}
       </main>
 
       <WordBankDrawer

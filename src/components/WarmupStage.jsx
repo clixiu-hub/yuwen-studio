@@ -54,19 +54,21 @@ export default function WarmupStage({
     <section className="stage-panel" aria-label="先认生字">
       <div className="section-heading">
         <div>
-          <h2>先认 10 个新字 · 看图、组词，再去读课文</h2>
+          <h2>
+            先认 {chars.length} 个新字 · {lesson.isPoetry ? '读音、诗意组词，再去品古诗' : '听读音、看组词，再去读课文'}
+          </h2>
           <p>
-            一次只看一个字，配插画和常见组词，点击词语就能听读音，熟悉后再读课文轻松很多。
-            {showEnglish && ' — Meet each new character with a picture, everyday word pairs, and audio.'}
+            一次只看一个字，配释义和常见组词，点击词语就能听读音，熟悉后再读课文轻松很多。
+            {showEnglish && ' — Meet each new character with clear meanings, word pairs, and audio.'}
           </p>
         </div>
         <button id="warmup-next-btn" className="btn-primary" onClick={onNextStage}>
-          去读课文 <ArrowRight size={16} />
+          {lesson.isPoetry ? '去品读古诗' : '去读课文'} <ArrowRight size={16} />
         </button>
       </div>
 
-      {/* Compact 10-Character Pill Strip */}
-      <div className="char-selector-strip" role="tablist" aria-label="本课 10 个生字">
+      {/* Compact Character Pill Strip */}
+      <div className="char-selector-strip" role="tablist" aria-label={`本课 ${chars.length} 个生字`}>
         {chars.map((item, idx) => {
           const done = masteredChars.includes(item.id);
           return (
@@ -93,21 +95,32 @@ export default function WarmupStage({
         })}
       </div>
 
-      {/* Single Calm Spotlight Card with Visual Illustration + 常见组词 */}
+      {/* Single Calm Spotlight Card with Visual Illustration OR Rice-Paper Calligraphy Card */}
       <article className="warmup-focus-card warmup-focus-visual">
-        {/* Left: Character Badge + Picture-Book Illustration */}
         <div className="warmup-visual-col">
-          <div className="warmup-visual-frame">
-            <img
-              src={current.image}
-              alt={`${current.word} 插画：${current.imageCaption}`}
-            />
-            <div className="warmup-char-overlay">
-              <span className="warmup-overlay-hanzi">{current.char}</span>
-              <span className="warmup-overlay-py">{current.pinyin}</span>
+          {current.image ? (
+            <>
+              <div className="warmup-visual-frame">
+                <img
+                  src={current.image}
+                  alt={`${current.word} 插画：${current.imageCaption}`}
+                />
+                <div className="warmup-char-overlay">
+                  <span className="warmup-overlay-hanzi">{current.char}</span>
+                  <span className="warmup-overlay-py">{current.pinyin}</span>
+                </div>
+              </div>
+              <p className="warmup-visual-caption">{current.imageCaption}</p>
+            </>
+          ) : (
+            <div className="warmup-calligraphy-card">
+              <div className="warmup-calligraphy-py">{current.pinyin}</div>
+              <div className="warmup-calligraphy-grid">
+                <span className="warmup-calligraphy-hanzi">{current.char}</span>
+              </div>
+              <div className="warmup-calligraphy-word">课文词：{current.word}</div>
             </div>
-          </div>
-          <p className="warmup-visual-caption">{current.imageCaption}</p>
+          )}
         </div>
 
         {/* Right: Audio, Meaning, 常见组词 & Textbook Line */}
@@ -224,20 +237,21 @@ export default function WarmupStage({
       </article>
 
       {/* Compact Cultural Peek (资料袋) */}
+      {lesson.culturalCards && lesson.culturalCards.length > 0 && (
       <div className="culture-compact">
         <div className="culture-compact-art">
           <img
-            src={lesson.cultureImage}
-            alt="云南少数民族小朋友在大青树下跳孔雀舞"
+            src={lesson.cultureImage || lesson.heroImage}
+            alt={`${lesson.title} 课前文化小百科插画`}
           />
         </div>
 
         <div className="culture-compact-body">
           <span className="unit-tag" style={{ alignSelf: 'flex-start' }}>
-            课前小百科 · 云南民族伙伴
+            {lesson.cultureBadgeZh || '课前小百科 · 云南民族伙伴'}
           </span>
           <h3 style={{ margin: '6px 0 10px', fontFamily: 'var(--font-serif-cn)', fontSize: 19 }}>
-            点一点，认识课文第一段里的 4 个民族
+            {lesson.cultureTitleZh || '点一点，认识课文第一段里的 4 个民族'}
           </h3>
 
           <div className="chip-row">
@@ -288,6 +302,7 @@ export default function WarmupStage({
           )}
         </div>
       </div>
+      )}
     </section>
   );
 }

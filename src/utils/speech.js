@@ -1,11 +1,24 @@
-// Reliable Synchronous Mandarin Audio Player:
-// Statically imports pre-generated native Mandarin neural MP3 clips as data URIs
-// so audio.play() runs synchronously inside click handlers (iPad Safari safe, zero 403s, works offline).
+// Reliable Mandarin Audio Player:
+// Supports both Lesson 1's bundled base64 AUDIO_MAP keys AND static MP3 URLs (./audio/l2/*.mp3)
+// with graceful Web Speech API fallback if an audio asset fails to load.
 
 import { AUDIO_MAP } from '../data/audio/index.js';
 
 let currentAudio = null;
 let activePlayToken = 0;
+
+function resolveAudioSrc(audioKey) {
+  if (!audioKey) return null;
+  if (
+    audioKey.startsWith('./') ||
+    audioKey.startsWith('/') ||
+    audioKey.startsWith('http') ||
+    audioKey.startsWith('data:')
+  ) {
+    return audioKey;
+  }
+  return AUDIO_MAP[audioKey] || null;
+}
 
 export function stopSpeaking() {
   activePlayToken += 1;
@@ -30,8 +43,8 @@ export function playAudioKey(audioKey, { rate = 1.0, fallbackText = '', onStart,
   stopSpeaking();
   const token = activePlayToken;
 
-  const dataUri = audioKey ? AUDIO_MAP[audioKey] : null;
-  if (!dataUri) {
+  const src = resolveAudioSrc(audioKey);
+  if (!src) {
     if (fallbackText) {
       return speakFreeText(fallbackText, { rate, onStart, onEnd });
     }
@@ -39,7 +52,7 @@ export function playAudioKey(audioKey, { rate = 1.0, fallbackText = '', onStart,
     return false;
   }
 
-  const audio = new Audio(dataUri);
+  const audio = new Audio(src);
   audio.playbackRate = rate;
   currentAudio = audio;
 
@@ -60,7 +73,16 @@ export function playAudioKey(audioKey, { rate = 1.0, fallbackText = '', onStart,
   };
 
   audio.onended = finishOnce;
-  audio.onerror = finishOnce;
+  audio.onerror = () => {
+    if (finished || token !== activePlayToken) return;
+    finished = true;
+    currentAudio = null;
+    if (fallbackText) {
+      speakFreeText(fallbackText, { rate, onStart, onEnd });
+    } else {
+      onEnd?.();
+    }
+  };
 
   const playPromise = audio.play();
   if (playPromise && typeof playPromise.catch === 'function') {
@@ -89,15 +111,26 @@ export function playAudioSequence(items, { rate = 1.0, pauseMs = 260, onItemStar
     index += 1;
     onItemStart?.(item.id);
 
-    const dataUri = item.audioKey ? AUDIO_MAP[item.audioKey] : null;
-    if (!dataUri) {
+    const src = resolveAudioSrc(item.audioKey);
+    if (!src) {
+      if (item.text) {
+        speakFreeText(item.text, {
+          rate,
+          onEnd: () => {
+            setTimeout(() => {
+              if (sessionToken === activePlayToken) step();
+            }, pauseMs);
+          },
+        });
+        return;
+      }
       setTimeout(() => {
         if (sessionToken === activePlayToken) step();
       }, pauseMs);
       return;
     }
 
-    const audio = new Audio(dataUri);
+    const audio = new Audio(src);
     audio.playbackRate = rate;
     currentAudio = audio;
 
@@ -115,7 +148,23 @@ export function playAudioSequence(items, { rate = 1.0, pauseMs = 260, onItemStar
     };
 
     audio.onended = advanceOnce;
-    audio.onerror = advanceOnce;
+    audio.onerror = () => {
+      if (advanced || sessionToken !== activePlayToken) return;
+      advanced = true;
+      currentAudio = null;
+      if (item.text) {
+        speakFreeText(item.text, {
+          rate,
+          onEnd: () => {
+            setTimeout(() => {
+              if (sessionToken === activePlayToken) step();
+            }, pauseMs);
+          },
+        });
+      } else {
+        advanceOnce();
+      }
+    };
 
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
@@ -151,13 +200,14 @@ function speakFreeText(text, { rate = 0.92, onStart, onEnd } = {}) {
     voices.find((v) => /^zh/i.test(v.lang));
   if (zhVoice) utterance.voice = zhVoice;
 
+  window.__activeSpeechUtterance = utterance;
   utterance.onstart = () => onStart?.();
   utterance.onend = () => onEnd?.();
   utterance.onerror = () => onEnd?.();
 
   setTimeout(() => {
     window.speechSynthesis.speak(utterance);
-  }, 40);
+  }, 50);
 
   return true;
 }

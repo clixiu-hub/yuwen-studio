@@ -32,11 +32,15 @@ export default function ChallengeStage({
     setWordMeaningAnswers({});
   };
 
-  // --- Subtab 1: Collocation Matching ---
+  // --- Subtab 1: Collocation / Poetry Line Matching ---
   const rightChoices = useMemo(() => {
     const items = [...lesson.challenges.collocations];
-    // Deterministic shuffle so left and right don't line up trivially
-    return [items[2], items[5], items[0], items[4], items[1], items[3]].filter(Boolean);
+    if (items.length === 6) {
+      return [items[2], items[5], items[0], items[4], items[1], items[3]];
+    }
+    // Generic deterministic reorder so left and right never align trivially
+    const half = Math.ceil(items.length / 2);
+    return [...items.slice(half), ...items.slice(0, half).reverse()];
   }, [lesson]);
 
   const [selectedLeft, setSelectedLeft] = useState(null);
@@ -148,7 +152,7 @@ export default function ChallengeStage({
           onClick={() => setActiveSubtab('collocations')}
         >
           {challengeStats.collocations ? <CheckCircle2 size={15} /> : <Sparkles size={15} />}
-          词语搭配 ({matchedIds.length}/{lesson.challenges.collocations.length})
+          {lesson.isPoetry ? '诗句连一连' : '词语搭配'} ({matchedIds.length}/{lesson.challenges.collocations.length})
         </button>
         <button
           id="subtab-lookalikes"

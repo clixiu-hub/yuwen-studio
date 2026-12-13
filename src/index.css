@@ -2394,3 +2394,399 @@ ruby.complex-ruby rt {
   }
 }
 
+/* ==========================================
+   V5 ENHANCEMENTS: COURSE INDEX, POETRY LAYOUT & CALLIGRAPHY CARD
+   ========================================== */
+.brand-lockup.clickable {
+  cursor: pointer;
+  border-radius: 12px;
+  padding: 2px 6px 2px 2px;
+  transition: opacity var(--transition-fast);
+}
+
+.brand-lockup.clickable:hover {
+  opacity: 0.85;
+}
+
+.index-page {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+}
+
+.index-hero {
+  background: linear-gradient(135deg, #fffdf8 0%, #f1f7f3 100%);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 28px 32px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.index-h1 {
+  margin: 10px 0 6px;
+  font-family: var(--font-serif-cn);
+  font-size: 32px;
+  line-height: 1.25;
+  color: var(--ink-primary);
+}
+
+.index-sub {
+  margin: 0;
+  max-width: 640px;
+  font-size: 14.5px;
+  color: var(--ink-secondary);
+}
+
+.index-summary-pills {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.index-stat-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-sm);
+  min-width: 122px;
+}
+
+.index-stat-num {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  line-height: 1.15;
+}
+
+.index-stat-label {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.unit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.unit-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.unit-badge {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-green);
+  color: #fffdf8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.unit-title {
+  margin: 0;
+  font-family: var(--font-serif-cn);
+  font-size: 22px;
+  color: var(--ink-primary);
+}
+
+.unit-title-en {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.unit-goal-line {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+}
+
+.lesson-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 18px;
+}
+
+.lesson-index-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-sm);
+  transition: all var(--transition-smooth);
+}
+
+.lesson-index-card.ready {
+  cursor: pointer;
+}
+
+.lesson-index-card.ready:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-lg);
+  border-color: rgba(43, 103, 81, 0.35);
+}
+
+.lesson-index-card.upcoming {
+  padding: 20px;
+  background: var(--bg-card-soft);
+  opacity: 0.78;
+}
+
+.lesson-card-cover {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--bg-paper-deep);
+}
+
+.lesson-card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s ease;
+}
+
+.lesson-index-card.ready:hover .lesson-card-cover img {
+  transform: scale(1.03);
+}
+
+.lesson-num-overlay {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  background: rgba(31, 42, 36, 0.82);
+  color: #fffdf8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.lesson-type-overlay {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 253, 248, 0.92);
+  color: var(--brand-green);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.lesson-type-overlay.poetry {
+  color: var(--brand-terracotta);
+}
+
+.lesson-card-body {
+  padding: 18px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.lesson-card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.lesson-num-chip.muted,
+.lesson-type-chip.muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  background: rgba(31, 42, 36, 0.06);
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+}
+
+.lesson-card-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lesson-card-title {
+  margin: 0;
+  font-family: var(--font-serif-cn);
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.lesson-card-author {
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.lesson-card-en {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  margin-top: -4px;
+}
+
+.lesson-card-summary {
+  margin: 2px 0 4px;
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+}
+
+.lesson-card-stats {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.mini-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: var(--bg-paper);
+  border: 1px solid var(--border-subtle);
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+}
+
+.lesson-card-footer {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.lesson-card-footer.muted {
+  justify-content: flex-start;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.lesson-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--brand-green);
+}
+
+/* Warmup Rice-Paper Calligraphy Card (for lessons without per-character artwork) */
+.warmup-calligraphy-card {
+  background: linear-gradient(180deg, #fffdf8 0%, #f5efe1 100%);
+  border: 1.5px solid rgba(43, 103, 81, 0.22);
+  border-radius: var(--radius-md);
+  padding: 22px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 245px;
+  box-shadow: var(--shadow-sm);
+}
+
+.warmup-calligraphy-py {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--brand-terracotta);
+}
+
+.warmup-calligraphy-grid {
+  width: 148px;
+  height: 148px;
+  border: 2px solid rgba(190, 79, 56, 0.45);
+  border-radius: 12px;
+  background-color: #fffdf8;
+  background-image:
+    linear-gradient(to right, transparent 49.5%, rgba(190, 79, 56, 0.22) 49.5%, rgba(190, 79, 56, 0.22) 50.5%, transparent 50.5%),
+    linear-gradient(to bottom, transparent 49.5%, rgba(190, 79, 56, 0.22) 49.5%, rgba(190, 79, 56, 0.22) 50.5%, transparent 50.5%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.warmup-calligraphy-hanzi {
+  font-family: var(--font-serif-cn);
+  font-size: 92px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink-primary);
+}
+
+.warmup-calligraphy-word {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+/* Classical Poetry Layout (Lesson 4 古诗三首) */
+.poem-header-block {
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.poem-title-cn {
+  margin: 0;
+  font-family: var(--font-serif-cn);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--ink-primary);
+}
+
+.poem-author-cn {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--ink-muted);
+}
+
+.paragraph-body.poetry-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 24px;
+  line-height: 2.2;
+  letter-spacing: 0.08em;
+}
+
+.paragraph-body.poetry-body .sentence-span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+
