@@ -28,15 +28,19 @@ export default function WritingStage({
   const hasWritingChars = (lesson.writingChars?.length || 0) > 0;
   const [activeTab, setActiveTab] = useState(hasWritingChars ? 'hanzi' : 'composition');
 
-  // --- Part A: Tianzige Hanzi Writer State ---
+  // --- Part A: Tianzige Hanzi Dictation State ---
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [writerMode, setWriterMode] = useState('trace'); // 'watch' | 'trace' | 'dictation'
+  const [writerMode, setWriterMode] = useState('dictation'); // 'dictation' | 'watch'
+  const [sessionSolved, setSessionSolved] = useState({});
   const [quizStatus, setQuizStatus] = useState('');
   const [strokeCount, setStrokeCount] = useState(null);
 
   const svgHostRef = useRef(null);
   const writerRef = useRef(null);
   const activeItem = hasWritingChars ? lesson.writingChars[selectedIdx] : null;
+  const activeRevealed =
+    Boolean(activeItem) &&
+    (writerMode === 'watch' || Boolean(sessionSolved[activeItem.char]));
 
   useEffect(() => {
     if (activeTab !== 'hanzi' || !svgHostRef.current || !activeItem) return;
@@ -44,10 +48,8 @@ export default function WritingStage({
     svgHostRef.current.innerHTML = '';
     setQuizStatus(
       writerMode === 'watch'
-        ? '点击“播放笔顺”观察每一笔的书写方向。'
-        : writerMode === 'trace'
-          ? '请在田字格内按正确笔顺描红书写！'
-          : `听写模式：请默写出“${activeItem.dictationPrompt} (${activeItem.pinyin})”中的汉字！`
+        ? '点击“重播笔顺”观察每一笔的书写方向。'
+        : `听写模式：请听读音，默写出“${activeItem.dictationPrompt} (${activeItem.pinyin})”中的汉字！`
     );
 
     const charJson = ALL_HANZI_DATA[activeItem.char];
@@ -57,7 +59,7 @@ export default function WritingStage({
       width: 260,
       height: 260,
       padding: 18,
-      showOutline: writerMode !== 'dictation',
+      showOutline: writerMode === 'watch',
       showCharacter: writerMode === 'watch',
       strokeAnimationSpeed: 1,
       delayBetweenStrokes: 240,
@@ -94,10 +96,11 @@ export default function WritingStage({
         },
         onComplete: (summary) => {
           const perfect = summary.totalMistakes === 0;
+          setSessionSolved((prev) => ({ ...prev, [activeItem.char]: true }));
           setQuizStatus(
             perfect
-              ? `满分通关！“${activeItem.char}”一气呵成，零失误！`
-              : `完成啦！一共只小失误了 ${summary.totalMistakes} 次，越来越熟练！`
+              ? `满分通关！“${activeItem.char}”（${activeItem.word}）一气呵成，零失误！`
+              : `完成啦！“${activeItem.char}”（${activeItem.word}）一共只小失误了 ${summary.totalMistakes} 次，越来越熟练！`
           );
           onMarkCharMastered(activeItem.char);
           playAudioKey(activeItem.audioKey, { fallbackText: `${activeItem.char}，${activeItem.word}` });
@@ -111,25 +114,30 @@ export default function WritingStage({
   }, [activeTab, activeItem, writerMode, onMarkCharMastered]);
 
   const handleReplay = () => {
-    if (!writerRef.current) return;
+    if (!writerRef.current || !activeItem) return;
     if (writerMode === 'watch') {
       writerRef.current.animateCharacter();
     } else {
-      // Restart quiz cleanly by toggling via key-like effect or direct quiz restart
+      setSessionSolved((prev) => {
+        const next = { ...prev };
+        delete next[activeItem.char];
+        return next;
+      });
       writerRef.current.quiz({
         onMistake: () => setQuizStatus('注意起笔位置与方向，再试一次哦！'),
         onCorrectStroke: (data) =>
           setQuizStatus(`已完成 ${data.strokeNum + 1} 笔，还剩 ${data.strokesRemaining} 笔。`),
         onComplete: (summary) => {
+          setSessionSolved((prev) => ({ ...prev, [activeItem.char]: true }));
           setQuizStatus(
             summary.totalMistakes === 0
-              ? `满分通关！“${activeItem.char}”写得非常端正！`
-              : `写完啦！失误 ${summary.totalMistakes} 次，继续加油！`
+              ? `满分通关！“${activeItem.char}”（${activeItem.word}）写得非常端正！`
+              : `写完啦！“${activeItem.char}”（${activeItem.word}）失误 ${summary.totalMistakes} 次，继续加油！`
           );
           onMarkCharMastered(activeItem.char);
         },
       });
-      setQuizStatus('已重置田字格，请重新书写！');
+      setQuizStatus(`已重置田字格，请重新听写“${activeItem.dictationPrompt} (${activeItem.pinyin})”！`);
     }
   };
 
@@ -176,15 +184,15 @@ export default function WritingStage({
       <div className="section-heading">
         <div>
           <h2>
-            {hasWritingChars ? '写字与小练笔 · 笔顺听写 + 创意表达' : '小练笔 · 读后创意表达'}
+            {hasWritingChars ? '写字与小练笔 · 田字格听写 + 创意表达' : '小练笔 · 读后创意表达'}
           </h2>
           <p>
             {hasWritingChars
-              ? `一边攻克本课全部 ${lesson.writingChars.length} 个一类字（支持 iPad 手写/鼠标描红与盲写听写），一边学以致用写一段小短文。`
+              ? `听读音、看拼音默写本课全部 ${lesson.writingChars.length} 个一类字（写对后自动揭晓汉字），再用学过的好词写一段小短文。`
               : '本课是略读课文，不用写一类字，直接用学到的好词好句来写一段属于自己的小故事吧！'}
             {showEnglish &&
               (hasWritingChars
-                ? ` — Practice all ${lesson.writingChars.length} required writing characters and apply this lesson’s phrasing.`
+                ? ` — Dictation practice for all ${lesson.writingChars.length} required writing characters (hidden until written) plus creative writing.`
                 : ' — Extensive-reading lesson: jump straight into creative writing with your new expressions!')}
           </p>
         </div>
@@ -198,7 +206,7 @@ export default function WritingStage({
             className={`btn-secondary ${activeTab === 'hanzi' ? 'active' : ''}`}
             onClick={() => setActiveTab('hanzi')}
           >
-            <PenTool size={15} /> 田字格写字与听写 ({masteredChars.length}/{lesson.writingChars.length})
+            <PenTool size={15} /> 田字格听写 ({masteredChars.length}/{lesson.writingChars.length})
           </button>
         )}
         <button
@@ -210,22 +218,27 @@ export default function WritingStage({
         </button>
       </div>
 
-      {/* PART A: Tianzige Hanzi Studio */}
+      {/* PART A: Tianzige Hanzi Dictation Studio */}
       {activeTab === 'hanzi' && hasWritingChars && activeItem && (
         <div className="challenge-card">
-          {/* Characters Selector */}
-          <div className="char-selector-strip" role="tablist" aria-label="本课生字列表">
+          {/* Characters Selector (Characters hidden as ？ during dictation until mastered/written!) */}
+          <div className="char-selector-strip" role="tablist" aria-label="本课听写生字列表">
             {lesson.writingChars.map((item, idx) => {
               const isDone = masteredChars.includes(item.char);
+              const isCurrent = selectedIdx === idx;
+              const tileRevealed =
+                writerMode === 'watch' ||
+                Boolean(sessionSolved[item.char]) ||
+                (isDone && !isCurrent);
               return (
                 <button
                   key={item.char}
                   role="tab"
-                  aria-selected={selectedIdx === idx}
-                  className={`char-tile ${selectedIdx === idx ? 'active' : ''}`}
+                  aria-selected={isCurrent}
+                  className={`char-tile ${isCurrent ? 'active' : ''}`}
                   onClick={() => setSelectedIdx(idx)}
                 >
-                  <span className="char-tile-hanzi">{item.char}</span>
+                  <span className="char-tile-hanzi">{tileRevealed ? item.char : '？'}</span>
                   <span className="char-tile-py">{item.pinyin}</span>
                   {isDone && (
                     <span className="char-tile-check" title="已掌握">
@@ -242,31 +255,23 @@ export default function WritingStage({
             <div className="tianzige-wrapper">
               <div className="mode-pills">
                 <button
-                  id="hanzi-mode-watch"
-                  className={`btn-secondary ${writerMode === 'watch' ? 'active' : ''}`}
-                  style={{ padding: '7px 12px', fontSize: 12.5 }}
-                  onClick={() => setWriterMode('watch')}
-                >
-                  <Play size={13} /> 看笔顺
-                </button>
-                <button
-                  id="hanzi-mode-trace"
-                  className={`btn-secondary ${writerMode === 'trace' ? 'active' : ''}`}
-                  style={{ padding: '7px 12px', fontSize: 12.5 }}
-                  onClick={() => setWriterMode('trace')}
-                >
-                  <PenTool size={13} /> 描红写
-                </button>
-                <button
                   id="hanzi-mode-dictation"
                   className={`btn-secondary ${writerMode === 'dictation' ? 'active' : ''}`}
-                  style={{ padding: '7px 12px', fontSize: 12.5 }}
+                  style={{ padding: '7px 14px', fontSize: 12.5 }}
                   onClick={() => {
                     setWriterMode('dictation');
                     playAudioKey(activeItem.audioKey, { fallbackText: activeItem.word });
                   }}
                 >
                   <HelpCircle size={13} /> 听写挑战
+                </button>
+                <button
+                  id="hanzi-mode-watch"
+                  className={`btn-secondary ${writerMode === 'watch' ? 'active' : ''}`}
+                  style={{ padding: '7px 14px', fontSize: 12.5 }}
+                  onClick={() => setWriterMode('watch')}
+                >
+                  <Play size={13} /> 看笔顺示范
                 </button>
               </div>
 
@@ -291,7 +296,9 @@ export default function WritingStage({
 
               <div
                 className={`status-toast ${
-                  quizStatus.includes('满分') || quizStatus.includes('完成啦') ? 'success' : 'info'
+                  quizStatus.includes('满分') || quizStatus.includes('完成啦') || quizStatus.includes('写完啦')
+                    ? 'success'
+                    : 'info'
                 }`}
                 style={{ width: '100%' }}
               >
@@ -299,12 +306,12 @@ export default function WritingStage({
               </div>
             </div>
 
-            {/* Right: Character Knowledge */}
+            {/* Right: Dictation Prompt (No spelling spoilers until written!) */}
             <div className="char-detail-panel">
               <div className="char-detail-head">
                 <div className="char-big-meta">
                   <span className="char-big-word">
-                    {writerMode === 'dictation' ? activeItem.dictationPrompt : activeItem.char}
+                    {activeRevealed ? activeItem.char : activeItem.dictationPrompt}
                   </span>
                   <span className="char-big-py">{activeItem.pinyin}</span>
                   {showEnglish && (
@@ -314,6 +321,7 @@ export default function WritingStage({
                   )}
                 </div>
                 <button
+                  id="writing-play-audio-btn"
                   className="btn-secondary"
                   onClick={() =>
                     playAudioKey(activeItem.audioKey, {
@@ -321,14 +329,16 @@ export default function WritingStage({
                     })
                   }
                 >
-                  <Volume2 size={15} /> 听读音：{activeItem.word}
+                  <Volume2 size={15} /> 听读音
                 </button>
               </div>
 
               <div className="char-props">
-                <span className="char-prop-pill">
-                  部首：<strong>{activeItem.radical}</strong>
-                </span>
+                {activeRevealed && (
+                  <span className="char-prop-pill">
+                    部首：<strong>{activeItem.radical}</strong>
+                  </span>
+                )}
                 <span className="char-prop-pill">
                   结构：<strong>{activeItem.structure}</strong>
                 </span>
@@ -338,9 +348,32 @@ export default function WritingStage({
                   </span>
                 )}
                 <span className="char-prop-pill">
-                  课文组词：<strong>{activeItem.word}</strong>
+                  {activeRevealed ? (
+                    <>
+                      课文组词：<strong>{activeItem.word}</strong>
+                    </>
+                  ) : (
+                    <>
+                      词语提示：<strong>{activeItem.dictationPrompt}</strong>
+                    </>
+                  )}
                 </span>
               </div>
+
+              {activeRevealed && activeItem.tipZh && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'var(--bg-surface)',
+                    fontSize: 13,
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  💡 书写要点：{activeItem.tipZh}
+                </div>
+              )}
 
               <div
                 style={{

@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CalendarCheck,
+  CheckCircle2,
 } from 'lucide-react';
 import { LESSONS_BY_ID, READY_LESSON_IDS } from './data/lessonsIndex';
 import LessonIndex from './components/LessonIndex';
@@ -20,12 +21,16 @@ import ChallengeStage from './components/ChallengeStage';
 import WritingStage from './components/WritingStage';
 import WordBankDrawer from './components/WordBankDrawer';
 import { stopSpeaking } from './utils/speech';
-import { getTodayKey } from './utils/dailyHomeworkGen';
+import {
+  getTodayKey,
+  isLessonCompleted,
+  isLessonAutoCompleted,
+} from './utils/dailyHomeworkGen';
 
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v16';
+export const APP_VERSION = 'v17';
 
 function parseHashRoute() {
   try {
@@ -72,6 +77,8 @@ function emptyLessonProgress() {
     },
     journalEntries: [],
     bestReadScore: null,
+    readerReviewed: false,
+    markedCompleted: false,
   };
 }
 
@@ -364,6 +371,53 @@ export default function App() {
     [activeLessonId, updateLessonProgress]
   );
 
+  const handleToggleLessonCompleted = useCallback(
+    (lessonId) => {
+      if (!lessonId || !LESSONS_BY_ID[lessonId]) return;
+      updateLessonProgress(lessonId, (curr) => ({
+        ...curr,
+        markedCompleted: !curr.markedCompleted,
+      }));
+    },
+    [updateLessonProgress]
+  );
+
+  const handleMarkStageCompleted = useCallback(
+    (stageId) => {
+      if (!activeLessonId || !LESSONS_BY_ID[activeLessonId]) return;
+      const L = LESSONS_BY_ID[activeLessonId];
+      if (stageId === 'warmup') {
+        const allNewIds = (L.newCharacters || []).map((nc) => nc.id);
+        updateLessonProgress(activeLessonId, (curr) => ({
+          ...curr,
+          masteredNewChars: allNewIds,
+        }));
+      } else if (stageId === 'reader') {
+        updateLessonProgress(activeLessonId, (curr) => ({
+          ...curr,
+          readerReviewed: true,
+        }));
+      } else if (stageId === 'challenge') {
+        updateLessonProgress(activeLessonId, (curr) => ({
+          ...curr,
+          challengeStats: {
+            wordMeaning: true,
+            collocations: true,
+            lookAlikes: true,
+            comprehension: true,
+          },
+        }));
+      } else if (stageId === 'writing') {
+        const allWriteChars = (L.writingChars || []).map((wc) => wc.char);
+        updateLessonProgress(activeLessonId, (curr) => ({
+          ...curr,
+          masteredChars: allWriteChars,
+        }));
+      }
+    },
+    [activeLessonId, updateLessonProgress]
+  );
+
   const handleSaveJournalEntry = useCallback(
     (entry) => {
       if (!activeLessonId) return;
@@ -504,6 +558,39 @@ export default function App() {
     }, 0);
   const todayRemainingTasks = Math.max(0, 5 - todayCompletedTasks);
 
+  const activeLessonAutoCompleted = activeLesson
+    ? isLessonAutoCompleted(activeLesson, lessonProgress)
+    : false;
+  const activeLessonCompleted = activeLesson
+    ? isLessonCompleted(activeLesson, lessonProgress)
+    : false;
+
+  const stageDoneMap = activeLesson
+    ? {
+        warmup:
+          (lessonProgress.masteredNewChars?.length || 0) >=
+          (activeLesson.newCharacters?.length || 0),
+        reader:
+          Boolean(lessonProgress.readerReviewed) ||
+          (lessonProgress.bestReadScore !== null && lessonProgress.bestReadScore !== undefined),
+        challenge: completedChallenges >= 4,
+        writing:
+          activeLesson.writingChars.length > 0
+            ? (lessonProgress.masteredChars?.length || 0) >= activeLesson.writingChars.length
+            : (lessonProgress.journalEntries?.length || 0) > 0 || activeLessonCompleted,
+      }
+    : {};
+
+  const nextStageMeta = {
+    warmup: { id: 'reader', label: activeLesson?.isPoetry ? '进入 02 古诗品读' : '进入 02 课文精读' },
+    reader: { id: 'challenge', label: '进入 03 词句小游戏' },
+    challenge: {
+      id: 'writing',
+      label:
+        (activeLesson?.writingChars?.length || 0) > 0 ? '进入 04 写字与练笔' : '进入 04 读后小练笔',
+    },
+  };
+
   return (
     <div>
       {/* Sticky Top Header */}
@@ -607,6 +694,7 @@ export default function App() {
             dailyRecords={dailyRecords}
             onSelectLesson={handleOpenLesson}
             onOpenDaily={handleOpenDaily}
+            onToggleLessonCompleted={handleToggleLessonCompleted}
           />
         ) : activeView === 'daily' ? (
           <DailyHomework
@@ -669,6 +757,40 @@ export default function App() {
                       </strong>
                     </span>
                   )}
+                  <button
+                    id="lesson-toggle-completed-btn"
+                    className="select-chip"
+                    style={{
+                      fontWeight: 700,
+                      fontSize: 12.5,
+                      padding: '4px 11px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      background: activeLessonCompleted ? '#e7f5ec' : 'var(--bg-card)',
+                      color: activeLessonCompleted ? '#166534' : 'var(--ink-secondary)',
+                      borderColor: activeLessonCompleted ? '#86cb9f' : 'var(--border-medium)',
+                    }}
+                    title={
+                      activeLessonAutoCompleted
+                        ? '本课识字、小游戏与写字已全部完成，自动纳入每日小作业复习范围'
+                        : activeLessonCompleted
+                          ? '已手动标记本课完成并纳入每日小作业范围（点击可取消）'
+                          : '即使部分任务未做完，也可手动标记本课已完成，并自动加入每日小作业复习范围'
+                    }
+                    onClick={() => {
+                      if (!activeLessonAutoCompleted) {
+                        handleToggleLessonCompleted(activeLesson.id);
+                      }
+                    }}
+                  >
+                    <CheckCircle2 size={14} />
+                    {activeLessonAutoCompleted
+                      ? '本课已全部完成'
+                      : activeLessonCompleted
+                        ? '已完成（手动标记）'
+                        : '标记本课已完成'}
+                  </button>
                 </div>
               </div>
 
@@ -689,7 +811,7 @@ export default function App() {
                     setActiveStage(stage.id);
                   }}
                 >
-                  <span className="stage-num">{stage.num}</span>
+                  <span className="stage-num">{stageDoneMap[stage.id] ? '✓' : stage.num}</span>
                   <span className="stage-tab-text">
                     <div className="stage-tab-title">{stage.title}</div>
                     <div className="stage-tab-sub">{stage.sub}</div>
@@ -751,28 +873,80 @@ export default function App() {
               />
             )}
 
-            {/* Quick Lesson Switcher Footer */}
+            {/* Stage Footer: Mark section done on Stages 1-3; Next Lesson & Mark Lesson Done ONLY on final Stage 4 */}
             <footer className="roadmap-banner">
               <button className="btn-secondary" onClick={handleGoHome}>
                 <LayoutGrid size={15} /> 返回全部课文目录
               </button>
 
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                {prevLessonId && (
-                  <button
-                    className="btn-secondary"
-                    onClick={() => handleOpenLesson(prevLessonId)}
-                  >
-                    <ChevronLeft size={15} /> 上一课：{LESSONS_BY_ID[prevLessonId].title}
-                  </button>
-                )}
-                {nextLessonId && (
-                  <button
-                    className="btn-primary"
-                    onClick={() => handleOpenLesson(nextLessonId)}
-                  >
-                    下一课：{LESSONS_BY_ID[nextLessonId].title} <ChevronRight size={15} />
-                  </button>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                {activeStage !== 'writing' ? (
+                  <>
+                    <button
+                      id="stage-mark-all-done-btn"
+                      className="btn-secondary"
+                      style={
+                        stageDoneMap[activeStage]
+                          ? { background: '#e7f5ec', color: '#166534', borderColor: '#86cb9f' }
+                          : undefined
+                      }
+                      onClick={() => handleMarkStageCompleted(activeStage)}
+                    >
+                      <CheckCircle2 size={15} />
+                      {stageDoneMap[activeStage] ? '本环节已全部完成' : '标记本环节全部完成'}
+                    </button>
+                    {nextStageMeta[activeStage] && (
+                      <button
+                        id="stage-next-section-btn"
+                        className="btn-primary"
+                        onClick={() => {
+                          stopSpeaking();
+                          setActiveStage(nextStageMeta[activeStage].id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                      >
+                        {nextStageMeta[activeStage].label} <ChevronRight size={15} />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {activeLesson.writingChars.length > 0 && !stageDoneMap.writing && (
+                      <button
+                        id="stage-mark-all-done-btn"
+                        className="btn-secondary"
+                        onClick={() => handleMarkStageCompleted('writing')}
+                      >
+                        <CheckCircle2 size={15} /> 标记本环节全部完成
+                      </button>
+                    )}
+                    <button
+                      id="footer-toggle-lesson-done-btn"
+                      className={activeLessonCompleted ? 'btn-secondary' : 'btn-primary'}
+                      style={
+                        activeLessonCompleted
+                          ? { background: '#e7f5ec', color: '#166534', borderColor: '#86cb9f' }
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (!activeLessonAutoCompleted) {
+                          handleToggleLessonCompleted(activeLesson.id);
+                        }
+                      }}
+                    >
+                      <CheckCircle2 size={15} />
+                      {activeLessonCompleted ? '本课已完成（已纳入每日作业）' : '标记本课已完成'}
+                    </button>
+                    {nextLessonId && (
+                      <button
+                        id="footer-next-lesson-btn"
+                        className="btn-secondary"
+                        onClick={() => handleOpenLesson(nextLessonId)}
+                      >
+                        下一课：{LESSONS_BY_ID[nextLessonId].title} <ChevronRight size={15} />
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </footer>

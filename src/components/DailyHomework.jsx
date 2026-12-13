@@ -181,10 +181,12 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
     };
   }
 
-  // Case C: Fresh day or empty draft with lesson scope preference
+  // Case C: Fresh day or empty draft — always merge newly learned/completed lessons into scope!
+  const learnedNow = detectLearnedLessonIds(progressByLesson);
   const draftIds = (draft?.selectedLessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
+  const mergedScopeIds = Array.from(new Set([...draftIds, ...learnedNow]));
   return {
-    selectedLessonIds: draftIds.length > 0 ? draftIds : detectLearnedLessonIds(progressByLesson),
+    selectedLessonIds: mergedScopeIds.length > 0 ? mergedScopeIds : learnedNow,
     variant: typeof draft?.variant === 'number' ? draft.variant : 0,
     activeTask: draft?.activeTask || 't1',
     t1Ans: {},
@@ -203,7 +205,7 @@ export default function DailyHomework({
   progressByLesson,
   dailyRecords,
   dailyDraft,
-  appVersion = 'v15',
+  appVersion = 'v17',
   onUpdateDailyDraft,
   onSaveDailyRecord,
   onDeleteDailyRecord,
@@ -249,11 +251,10 @@ export default function DailyHomework({
   const [t2Ans, setT2Ans] = useState(() => initialBoot.t2Ans);
   const [t3Ans, setT3Ans] = useState(() => initialBoot.t3Ans);
 
-  // --- Task 4: Tianzige Writing (3 chars) ---
+  // --- Task 4: Tianzige Dictation (3 chars) ---
   const [t4Idx, setT4Idx] = useState(() => initialBoot.t4Idx);
-  const [t4ShowOutline, setT4ShowOutline] = useState(true);
   const [t4Scores, setT4Scores] = useState(() => initialBoot.t4Scores); // { [char]: score0to100 }
-  const [t4Status, setT4Status] = useState('请在田字格内按正确笔顺写出这个字！');
+  const [t4Status, setT4Status] = useState('请听读音，在田字格内按正确笔顺默写出这个字！');
   const svgHostRef = useRef(null);
   const writerRef = useRef(null);
 
@@ -368,7 +369,7 @@ export default function DailyHomework({
     };
   }, [stopT5Hardware]);
 
-  // --- Task 4 HanziWriter Effect ---
+  // --- Task 4 HanziWriter Effect (Dictation-only, no outline spoiler) ---
   const activeWriteItem = hw.task4[t4Idx];
   useEffect(() => {
     if (activeTab !== 'today' || activeTask !== 't4' || !svgHostRef.current || !activeWriteItem) {
@@ -376,16 +377,14 @@ export default function DailyHomework({
     }
     svgHostRef.current.innerHTML = '';
     setT4Status(
-      t4ShowOutline
-        ? `描红模式：请按笔顺写出“${activeWriteItem.char}”（${activeWriteItem.word}）！`
-        : `听写模式：请默写出“${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})”！`
+      `听写模式：请听读音，默写出“${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})”！`
     );
 
     const writer = HanziWriter.create(svgHostRef.current, activeWriteItem.char, {
       width: 240,
       height: 240,
       padding: 16,
-      showOutline: t4ShowOutline,
+      showOutline: false,
       showCharacter: false,
       strokeColor: '#1f2a24',
       radicalColor: '#2b6751',
@@ -419,8 +418,8 @@ export default function DailyHomework({
         }));
         setT4Status(
           m === 0
-            ? `满分 100 分！“${activeWriteItem.char}”零失误一气呵成！`
-            : `完成啦！失误 ${m} 次，本字得分 ${charScore} 分！`
+            ? `满分 100 分！“${activeWriteItem.char}”（${activeWriteItem.word}）零失误一气呵成！`
+            : `完成啦！“${activeWriteItem.char}”（${activeWriteItem.word}）失误 ${m} 次，本字得分 ${charScore} 分！`
         );
         playAudioKey(activeWriteItem.audioKey, {
           fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
@@ -431,7 +430,7 @@ export default function DailyHomework({
     return () => {
       writerRef.current = null;
     };
-  }, [activeTab, activeTask, activeWriteItem, t4ShowOutline]);
+  }, [activeTab, activeTask, activeWriteItem]);
 
   // --- Task 5 Tracking Helper ---
   const computeT5Tracking = useCallback((task5Data, transcript, charMarks, sentResets = {}) => {
@@ -1503,8 +1502,8 @@ export default function DailyHomework({
             <div className="challenge-card">
               <div className="daily-task-head">
                 <div>
-                  <h3>任务 4 · 田字格写字抽查（3 个字 · 满分 100 分）</h3>
-                  <p>按正确笔顺写出下面随机抽出的 3 个生字，每写完一个自动记分！</p>
+                  <h3>任务 4 · 田字格听写抽查（3 个字 · 满分 100 分）</h3>
+                  <p>听读音、看拼音默写随机抽出的 3 个生字，写完后自动揭晓汉字并记分！</p>
                 </div>
                 {t4Score !== null && (
                   <span className="daily-big-score">{t4Score} / 100 分</span>
@@ -1523,7 +1522,7 @@ export default function DailyHomework({
                       onClick={() => setT4Idx(idx)}
                     >
                       <span className="char-tile-hanzi">
-                        {!t4ShowOutline && sc === undefined ? '？' : item.char}
+                        {sc === undefined ? '？' : item.char}
                       </span>
                       <span className="char-tile-py">
                         {sc !== undefined ? `${sc}分` : item.pinyin}
@@ -1538,99 +1537,93 @@ export default function DailyHomework({
                 })}
               </div>
 
-              <div className="hanzi-studio-grid">
-                <div className="tianzige-wrapper">
-                  <div className="mode-pills">
-                    <button
-                      className={`btn-secondary ${t4ShowOutline ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setT4ShowOutline(true)}
-                    >
-                      <PenTool size={13} /> 描红写
-                    </button>
-                    <button
-                      className={`btn-secondary ${!t4ShowOutline ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => {
-                        setT4ShowOutline(false);
-                        playAudioKey(activeWriteItem.audioKey, { fallbackText: activeWriteItem.word });
-                      }}
-                    >
-                      <HelpCircle size={13} /> 盲写听写
-                    </button>
-                  </div>
+              {(() => {
+                const t4SolvedActive = t4Scores[activeWriteItem.char] !== undefined;
+                return (
+                  <div className="hanzi-studio-grid">
+                    <div className="tianzige-wrapper">
+                      <div className="tianzige-box" style={{ width: 256, height: 256 }}>
+                        <div ref={svgHostRef} className="tianzige-svg-host" />
+                      </div>
 
-                  <div className="tianzige-box" style={{ width: 256, height: 256 }}>
-                    <div ref={svgHostRef} className="tianzige-svg-host" />
-                  </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '6px 12px', fontSize: 12.5 }}
+                          onClick={() => {
+                            if (!writerRef.current) return;
+                            writerRef.current.showOutline();
+                            setTimeout(() => {
+                              writerRef.current?.hideOutline();
+                            }, 1400);
+                          }}
+                        >
+                          <Eye size={13} /> 偷看 1 秒
+                        </button>
+                        <button
+                          id="daily-t4-audio-btn"
+                          className="btn-secondary"
+                          style={{ padding: '6px 12px', fontSize: 12.5 }}
+                          onClick={() =>
+                            playAudioKey(activeWriteItem.audioKey, {
+                              fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
+                            })
+                          }
+                        >
+                          <Volume2 size={13} /> 听读音
+                        </button>
+                      </div>
 
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                    <button
-                      className="btn-secondary"
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => {
-                        if (!writerRef.current) return;
-                        writerRef.current.showOutline();
-                        setTimeout(() => {
-                          if (!t4ShowOutline) writerRef.current?.hideOutline();
-                        }, 1400);
-                      }}
-                    >
-                      <Eye size={13} /> 偷看轮廓
-                    </button>
-                    <button
-                      className="btn-secondary"
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() =>
-                        playAudioKey(activeWriteItem.audioKey, {
-                          fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
-                        })
-                      }
-                    >
-                      <Volume2 size={13} /> 听读音：{activeWriteItem.word}
-                    </button>
-                  </div>
+                      <div className={`status-toast ${t4Status.includes('满分') || t4Status.includes('完成') ? 'success' : 'info'}`} style={{ width: '100%' }}>
+                        {t4Status}
+                      </div>
+                    </div>
 
-                  <div className={`status-toast ${t4Status.includes('满分') || t4Status.includes('完成') ? 'success' : 'info'}`} style={{ width: '100%' }}>
-                    {t4Status}
-                  </div>
-                </div>
+                    <div className="char-detail-panel">
+                      <span className="unit-tag" style={{ alignSelf: 'flex-start' }}>
+                        来自：{activeWriteItem.lessonLabel}
+                      </span>
+                      <div className="char-big-meta" style={{ marginTop: 6 }}>
+                        <span className="char-big-word">
+                          {t4SolvedActive ? activeWriteItem.char : activeWriteItem.dictationPrompt}
+                        </span>
+                        <span className="char-big-py">{activeWriteItem.pinyin}</span>
+                      </div>
+                      <div className="char-props">
+                        {t4SolvedActive && (
+                          <span className="char-prop-pill">部首：<strong>{activeWriteItem.radical}</strong></span>
+                        )}
+                        <span className="char-prop-pill">结构：<strong>{activeWriteItem.structure}</strong></span>
+                        <span className="char-prop-pill">
+                          {t4SolvedActive ? (
+                            <>组词：<strong>{activeWriteItem.word}</strong></>
+                          ) : (
+                            <>词语提示：<strong>{activeWriteItem.dictationPrompt}</strong></>
+                          )}
+                        </span>
+                      </div>
 
-                <div className="char-detail-panel">
-                  <span className="unit-tag" style={{ alignSelf: 'flex-start' }}>
-                    来自：{activeWriteItem.lessonLabel}
-                  </span>
-                  <div className="char-big-meta" style={{ marginTop: 6 }}>
-                    <span className="char-big-word">
-                      {t4ShowOutline ? activeWriteItem.char : activeWriteItem.dictationPrompt}
-                    </span>
-                    <span className="char-big-py">{activeWriteItem.pinyin}</span>
+                      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                        <button
+                          className="btn-secondary"
+                          disabled={t4Idx === 0}
+                          onClick={() => setT4Idx((i) => Math.max(0, i - 1))}
+                        >
+                          上一个字
+                        </button>
+                        {t4Idx < hw.task4.length - 1 && (
+                          <button
+                            className="btn-primary"
+                            onClick={() => setT4Idx((i) => i + 1)}
+                          >
+                            下一个字 <ArrowRight size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="char-props">
-                    <span className="char-prop-pill">部首：<strong>{activeWriteItem.radical}</strong></span>
-                    <span className="char-prop-pill">结构：<strong>{activeWriteItem.structure}</strong></span>
-                    <span className="char-prop-pill">组词：<strong>{activeWriteItem.word}</strong></span>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-                    <button
-                      className="btn-secondary"
-                      disabled={t4Idx === 0}
-                      onClick={() => setT4Idx((i) => Math.max(0, i - 1))}
-                    >
-                      上一个字
-                    </button>
-                    {t4Idx < hw.task4.length - 1 && (
-                      <button
-                        className="btn-primary"
-                        onClick={() => setT4Idx((i) => i + 1)}
-                      >
-                        下一个字 <ArrowRight size={14} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {t4Score !== null && (
                 <div className="daily-next-footer">

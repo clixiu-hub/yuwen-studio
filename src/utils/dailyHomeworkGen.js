@@ -38,14 +38,38 @@ export function getTodayKey() {
   return `${y}-${m}-${day}`;
 }
 
+export function isLessonAutoCompleted(lesson, prog) {
+  if (!lesson || !prog) return false;
+  const totalNew = lesson.newCharacters?.length || 0;
+  const newDone = (prog.masteredNewChars?.length || 0) >= totalNew;
+
+  const gamesDone = Object.values(prog.challengeStats || {}).filter(Boolean).length >= 4;
+
+  const totalWrite = lesson.writingChars?.length || 0;
+  const writeDone =
+    totalWrite > 0
+      ? (prog.masteredChars?.length || 0) >= totalWrite
+      : true;
+
+  return newDone && gamesDone && writeDone;
+}
+
+export function isLessonCompleted(lesson, prog) {
+  if (!lesson || !prog) return false;
+  return Boolean(prog.markedCompleted) || isLessonAutoCompleted(lesson, prog);
+}
+
 export function detectLearnedLessonIds(progressByLesson) {
   const learned = READY_LESSON_IDS.filter((id) => {
     const p = progressByLesson?.[id];
+    const lesson = LESSONS_BY_ID[id];
     if (!p) return false;
     return (
+      Boolean(p.markedCompleted) ||
+      isLessonCompleted(lesson, p) ||
       (p.masteredNewChars?.length || 0) > 0 ||
       (p.masteredChars?.length || 0) > 0 ||
-      p.bestReadScore !== null && p.bestReadScore !== undefined ||
+      (p.bestReadScore !== null && p.bestReadScore !== undefined) ||
       Object.values(p.challengeStats || {}).some(Boolean) ||
       (p.journalEntries?.length || 0) > 0
     );

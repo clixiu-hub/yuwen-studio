@@ -8,9 +8,10 @@ import {
   Lock,
   CalendarCheck,
   BarChart3,
+  CheckCircle2,
 } from 'lucide-react';
 import { COURSE_UNITS, LESSONS_BY_ID, READY_LESSON_IDS } from '../data/lessonsIndex';
-import { getTodayKey } from '../utils/dailyHomeworkGen';
+import { getTodayKey, isLessonCompleted } from '../utils/dailyHomeworkGen';
 
 export default function LessonIndex({
   showEnglish,
@@ -18,6 +19,7 @@ export default function LessonIndex({
   dailyRecords = [],
   onSelectLesson,
   onOpenDaily,
+  onToggleLessonCompleted,
 }) {
   const readyCount = READY_LESSON_IDS.length;
   const todayKey = getTodayKey();
@@ -181,7 +183,9 @@ export default function LessonIndex({
               const writeDone = prog.masteredChars?.length || 0;
               const gamesDone = Object.values(prog.challengeStats || {}).filter(Boolean).length;
               const bestRead = prog.bestReadScore ?? null;
-              const hasProgress = newDone > 0 || writeDone > 0 || gamesDone > 0 || bestRead !== null;
+              const completed = isLessonCompleted(lesson, prog);
+              const hasProgress =
+                completed || newDone > 0 || writeDone > 0 || gamesDone > 0 || bestRead !== null;
 
               return (
                 <article
@@ -203,8 +207,13 @@ export default function LessonIndex({
                     <span className="lesson-num-overlay">第 {lesson.lessonNumber} 课</span>
                     <span
                       className={`lesson-type-overlay ${lesson.isPoetry ? 'poetry' : ''}`}
+                      style={
+                        completed
+                          ? { background: 'rgba(22, 101, 52, 0.92)', color: '#fff' }
+                          : undefined
+                      }
                     >
-                      {lesson.lessonType}
+                      {completed ? '✓ 已完成' : lesson.lessonType}
                     </span>
                   </div>
 
@@ -240,10 +249,53 @@ export default function LessonIndex({
                       )}
                     </div>
 
-                    <div className="lesson-card-footer">
-                      <span className="lesson-card-cta">
-                        {hasProgress ? '继续学习' : '开始这一课'} <ArrowRight size={15} />
+                    <div
+                      className="lesson-card-footer"
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
+                    >
+                      <span
+                        className="lesson-card-cta"
+                        style={completed ? { color: '#166534' } : undefined}
+                      >
+                        {completed ? (
+                          <>
+                            <CheckCircle2 size={15} /> 已完成 · 复习
+                          </>
+                        ) : hasProgress ? (
+                          <>
+                            继续学习 <ArrowRight size={15} />
+                          </>
+                        ) : (
+                          <>
+                            开始这一课 <ArrowRight size={15} />
+                          </>
+                        )}
                       </span>
+
+                      {onToggleLessonCompleted && (
+                        <button
+                          id={`index-toggle-done-${lesson.id}`}
+                          className="select-chip"
+                          style={{
+                            fontSize: 11.5,
+                            padding: '3px 9px',
+                            background: completed ? '#e7f5ec' : 'var(--bg-surface)',
+                            color: completed ? '#166534' : 'var(--ink-muted)',
+                            borderColor: completed ? '#a3d9b5' : 'var(--border-subtle)',
+                          }}
+                          title={
+                            completed
+                              ? '本课已完成并纳入每日小作业范围（点击可取消手动标记）'
+                              : '手动标记本课已完成，并自动加入每日小作业复习范围'
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleLessonCompleted(lesson.id);
+                          }}
+                        >
+                          {completed ? '✓ 已纳入作业' : '标记已完成'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </article>
