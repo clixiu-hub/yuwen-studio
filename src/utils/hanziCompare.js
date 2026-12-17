@@ -282,20 +282,19 @@ export function evaluateFreehandHanzi(userStrokes, charData) {
   // Map empirical range: wrong chars ~0.35-0.73, messy kid writing ~0.82-0.93, neat writing ~0.94-1.0
   const scaled = Math.max(0, Math.min(1, (rawQuality - 0.28) / 0.64));
   const rawScore = scaled * aspectFactor * (0.35 + 0.65 * strokeFactor) * 100;
-  const score = Math.max(0, Math.min(100, Math.round(rawScore)));
-  const passed = score >= 75 && orientedF1 >= 0.74 && hogSim >= 0.78;
+  const matchConfidence = Math.max(0, Math.min(100, Math.round(rawScore)));
+  const passed = matchConfidence >= 75 && orientedF1 >= 0.74 && hogSim >= 0.78;
+  const score = passed ? 100 : 0;
 
   let feedbackZh = '';
-  if (passed && score >= 90) {
-    feedbackZh = '字形工整漂亮，写得太棒啦！';
-  } else if (passed) {
-    feedbackZh = '写对啦！对照一下浅绿色的标准字形，会越写越漂亮！';
+  if (passed) {
+    feedbackZh = '字形正确！可以对照浅绿色的标准字形看看哪里能写得更漂亮。';
   } else if (rCount >= 5 && uCount < Math.ceil(rCount * 0.55)) {
-    feedbackZh = `好像少了几个笔画或偏旁（标准字共 ${rCount} 画），对照浅绿色标准字再写一遍吧！`;
+    feedbackZh = `笔画或偏旁好像少了（标准字共 ${rCount} 画），对照浅绿色标准字再写一遍吧！`;
   } else if (hogSim < 0.62 || precision < 0.55) {
-    feedbackZh = '字形和标准字不太一样哦，对照浅绿色标准字再写一遍试试！';
+    feedbackZh = '和标准字形不太一样，对照浅绿色标准字再写一遍试试！';
   } else {
-    feedbackZh = '还差一点点！看看浅绿色标准字对比，重写一遍一定能过关！';
+    feedbackZh = '字形有点偏差，对照浅绿色标准字检查一下再重写！';
   }
 
   return {

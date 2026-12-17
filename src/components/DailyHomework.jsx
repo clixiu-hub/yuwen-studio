@@ -1661,6 +1661,8 @@ export default function DailyHomework({
                 {hw.task4.map((item, idx) => {
                   const sc = t4Scores[item.char];
                   const isSkipped = Boolean(t4Skipped[item.char]);
+                  const isWrong = isSkipped || (sc !== undefined && sc < 75);
+                  const isRight = !isSkipped && sc !== undefined && sc >= 75;
                   const isAct = t4Idx === idx;
                   return (
                     <button
@@ -1676,52 +1678,58 @@ export default function DailyHomework({
                         fontSize: 13,
                         background: isAct
                           ? 'var(--brand-green)'
-                          : isSkipped
+                          : isWrong
                             ? '#fde8e4'
-                            : sc !== undefined
+                            : isRight
                               ? '#e7f5ec'
                               : 'var(--bg-surface)',
                         color: isAct
                           ? '#fff'
-                          : isSkipped
+                          : isWrong
                             ? '#b42318'
-                            : sc !== undefined
+                            : isRight
                               ? '#166534'
                               : 'var(--ink-secondary)',
                         borderColor: isAct
                           ? 'var(--brand-green)'
-                          : isSkipped
+                          : isWrong
                             ? '#f1b5aa'
-                            : sc !== undefined
+                            : isRight
                               ? '#86cb9f'
                               : 'var(--border-subtle)',
                       }}
                       title={
-                        isSkipped
-                          ? `第 ${idx + 1} 字：已跳过（0 分）`
-                          : sc !== undefined
-                            ? `第 ${idx + 1} 字：已完成（${sc} 分）`
+                        isWrong
+                          ? `第 ${idx + 1} 字：未通过（✕ 写错了）`
+                          : isRight
+                            ? `第 ${idx + 1} 字：已通过（✓ 写对了）`
                             : `第 ${idx + 1} 字：待听写`
                       }
                       onClick={() => setT4Idx(idx)}
                     >
-                      {isSkipped ? `✕ ${idx + 1}` : sc !== undefined ? `✓ ${idx + 1}` : `${idx + 1}`}
+                      {isWrong ? `✕ ${idx + 1}` : isRight ? `✓ ${idx + 1}` : `${idx + 1}`}
                     </button>
                   );
                 })}
                 <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginLeft: 4 }}>
-                  已完成 {t4Solved} / {hw.task4.length} 字
+                  已查 {t4Solved} / {hw.task4.length} 字（写对{' '}
+                  {hw.task4.filter((it) => !t4Skipped[it.char] && (t4Scores[it.char] ?? 0) >= 75).length}{' '}
+                  字）
                 </span>
               </div>
 
               {(() => {
                 const t4SolvedActive = t4Scores[activeWriteItem.char] !== undefined;
                 const t4SkippedActive = Boolean(t4Skipped[activeWriteItem.char]);
+                const t4RightActive =
+                  !t4SkippedActive && t4SolvedActive && (t4Scores[activeWriteItem.char] ?? 0) >= 75;
                 const padPrompt = t4SkippedActive
                   ? `已跳过并自动收入生词本：正确汉字为“${activeWriteItem.char}”（${activeWriteItem.word}）。可重写或点「下一个字」继续！`
-                  : t4SolvedActive
-                    ? `本字已记分（${t4Scores[activeWriteItem.char]} 分）：“${activeWriteItem.char}”（${activeWriteItem.word}）。可直接点「下一个字」或重新书写！`
-                    : `听写第 ${t4Idx + 1}/${hw.task4.length} 字：先完整写出整个汉字「${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})」，再点「写好了，检查」！`;
+                  : t4RightActive
+                    ? `✓ 本字已写对：“${activeWriteItem.char}”（${activeWriteItem.word}）。可直接点「下一个字」继续！`
+                    : t4SolvedActive
+                      ? `✕ 本字未通过：“${activeWriteItem.char}”（${activeWriteItem.word}）。可再写一遍，或点「下一个字」继续！`
+                      : `听写第 ${t4Idx + 1}/${hw.task4.length} 字：先完整写出整个汉字「${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})」，再点「写好了，检查」！`;
 
                 return (
                   <div className="hanzi-studio-grid">
@@ -1752,7 +1760,7 @@ export default function DailyHomework({
                               className="btn-secondary"
                               style={{ padding: '7px 12px', fontSize: 12.5 }}
                               onClick={handleSkipT4Char}
-                              title="实在想不起来时可跳过（记 0 分并自动加入生词本）"
+                              title="实在想不起来时可跳过（判为错字并自动加入生词本）"
                             >
                               不会写 / 跳过
                             </button>
@@ -1826,7 +1834,13 @@ export default function DailyHomework({
 
               {t4Score !== null && (
                 <div className="daily-next-footer">
-                  <span>任务 4 完成！{hw.task4.length} 个字平均得分 <strong>{t4Score} / 100</strong></span>
+                  <span>
+                    任务 4 完成！{hw.task4.length} 个字中写对{' '}
+                    <strong>
+                      {hw.task4.filter((it) => !t4Skipped[it.char] && (t4Scores[it.char] ?? 0) >= 75).length}
+                    </strong>{' '}
+                    个，得分 <strong>{t4Score} / 100</strong>
+                  </span>
                   <button className="btn-primary" onClick={() => setActiveTask('t5')}>
                     进入任务 5：限时朗读抽查 <ArrowRight size={15} />
                   </button>

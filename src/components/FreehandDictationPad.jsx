@@ -211,9 +211,9 @@ export default function FreehandDictationPad({
 
   const handleConfirmSelfRight = () => {
     const confirmed = {
-      score: Math.max(85, result?.score || 85),
+      score: 100,
       passed: true,
-      feedbackZh: '已手动确认写对啦！继续加油！',
+      feedbackZh: '已核对通过！继续写下一个字吧！',
       metrics: result?.metrics || {},
       manualConfirmed: true,
     };
@@ -318,14 +318,16 @@ export default function FreehandDictationPad({
       <div
         id="freehand-status-toast"
         className={`status-toast ${result ? (result.passed ? 'success' : 'info') : 'info'}`}
-        style={{ width: '100%' }}
+        style={{
+          width: '100%',
+          ...(result && !result.passed
+            ? { background: '#fdf2f0', borderColor: '#f1b5aa', color: '#9c2b1e' }
+            : {}),
+        }}
       >
         {result ? (
           <div>
-            <strong>
-              {result.passed ? `✓ 写对啦（${result.score} 分）！` : `对比得分 ${result.score} 分：`}
-            </strong>{' '}
-            {result.feedbackZh}
+            <strong>{result.passed ? '✓ 写对了！' : '✕ 写错了！'}</strong> {result.feedbackZh}
             {result.metrics?.refStrokes > 0 && (
               <span style={{ opacity: 0.8, marginLeft: 6, fontSize: 12 }}>
                 （已写 {result.metrics.userStrokes} 笔 / 标准 {result.metrics.refStrokes} 画）
