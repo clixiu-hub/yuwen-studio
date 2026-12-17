@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { playAudioKey, speakChinese } from '../utils/speech';
 import { ALL_HANZI_DATA } from '../data/hanziRegistry';
+import FreehandDictationPad from './FreehandDictationPad';
 
 export default function WritingStage({
   lesson,
@@ -28,7 +29,7 @@ export default function WritingStage({
   const hasWritingChars = (lesson.writingChars?.length || 0) > 0;
   const [activeTab, setActiveTab] = useState(hasWritingChars ? 'hanzi' : 'composition');
 
-  // --- Part A: Tianzige Hanzi Dictation State ---
+  // --- Part A: Tianzige Hanzi Dictation State (whole-character freehand check + optional watch stroke order) ---
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [writerMode, setWriterMode] = useState('dictation'); // 'dictation' | 'watch'
   const [sessionSolved, setSessionSolved] = useState({});
@@ -43,33 +44,30 @@ export default function WritingStage({
     (writerMode === 'watch' || Boolean(sessionSolved[activeItem.char]));
 
   useEffect(() => {
-    if (activeTab !== 'hanzi' || !svgHostRef.current || !activeItem) return;
-
-    svgHostRef.current.innerHTML = '';
-    setQuizStatus(
-      writerMode === 'watch'
-        ? '点击“重播笔顺”观察每一笔的书写方向。'
-        : `听写模式：请听读音，默写出“${activeItem.dictationPrompt} (${activeItem.pinyin})”中的汉字！`
-    );
-
+    if (!activeItem) return;
     const charJson = ALL_HANZI_DATA[activeItem.char];
     setStrokeCount(charJson?.strokes?.length || null);
+  }, [activeItem]);
+
+  useEffect(() => {
+    if (activeTab !== 'hanzi' || writerMode !== 'watch' || !svgHostRef.current || !activeItem) {
+      return;
+    }
+
+    svgHostRef.current.innerHTML = '';
+    setQuizStatus('点击“重播笔顺”观察每一笔的书写方向。');
 
     const writer = HanziWriter.create(svgHostRef.current, activeItem.char, {
       width: 260,
       height: 260,
       padding: 18,
-      showOutline: writerMode === 'watch',
-      showCharacter: writerMode === 'watch',
+      showOutline: true,
+      showCharacter: true,
       strokeAnimationSpeed: 1,
       delayBetweenStrokes: 240,
       strokeColor: '#1f2a24',
       radicalColor: '#2b6751',
       outlineColor: '#d9d0c1',
-      drawingColor: '#2b6751',
-      drawingWidth: 16,
-      showHintAfterMisses: 2,
-      highlightOnComplete: true,
       charDataLoader: (char, onComplete, onError) => {
         const localData = ALL_HANZI_DATA[char];
         if (localData) {
@@ -81,74 +79,32 @@ export default function WritingStage({
     });
 
     writerRef.current = writer;
-
-    if (writerMode === 'watch') {
-      writer.animateCharacter();
-    } else {
-      writer.quiz({
-        onMistake: () => {
-          setQuizStatus('这一笔的方向或顺序有点偏差，再试一次（错两次会自动提示笔顺）！');
-        },
-        onCorrectStroke: (data) => {
-          setQuizStatus(
-            `写得真稳！已完成 ${data.strokeNum + 1} 笔，还剩 ${data.strokesRemaining} 笔。`
-          );
-        },
-        onComplete: (summary) => {
-          const perfect = summary.totalMistakes === 0;
-          setSessionSolved((prev) => ({ ...prev, [activeItem.char]: true }));
-          setQuizStatus(
-            perfect
-              ? `满分通关！“${activeItem.char}”（${activeItem.word}）一气呵成，零失误！`
-              : `完成啦！“${activeItem.char}”（${activeItem.word}）一共只小失误了 ${summary.totalMistakes} 次，越来越熟练！`
-          );
-          onMarkCharMastered(activeItem.char);
-          playAudioKey(activeItem.audioKey, { fallbackText: `${activeItem.char}，${activeItem.word}` });
-        },
-      });
-    }
+    writer.animateCharacter();
 
     return () => {
       writerRef.current = null;
     };
-  }, [activeTab, activeItem, writerMode, onMarkCharMastered]);
+  }, [activeTab, activeItem, writerMode]);
 
-  const handleReplay = () => {
-    if (!writerRef.current || !activeItem) return;
-    if (writerMode === 'watch') {
+  const handleReplayWatch = () => {
+    if (writerRef.current && writerMode === 'watch') {
       writerRef.current.animateCharacter();
-    } else {
-      setSessionSolved((prev) => {
-        const next = { ...prev };
-        delete next[activeItem.char];
-        return next;
-      });
-      writerRef.current.quiz({
-        onMistake: () => setQuizStatus('注意起笔位置与方向，再试一次哦！'),
-        onCorrectStroke: (data) =>
-          setQuizStatus(`已完成 ${data.strokeNum + 1} 笔，还剩 ${data.strokesRemaining} 笔。`),
-        onComplete: (summary) => {
-          setSessionSolved((prev) => ({ ...prev, [activeItem.char]: true }));
-          setQuizStatus(
-            summary.totalMistakes === 0
-              ? `满分通关！“${activeItem.char}”（${activeItem.word}）写得非常端正！`
-              : `写完啦！“${activeItem.char}”（${activeItem.word}）失误 ${summary.totalMistakes} 次，继续加油！`
-          );
-          onMarkCharMastered(activeItem.char);
-        },
-      });
-      setQuizStatus(`已重置田字格，请重新听写“${activeItem.dictationPrompt} (${activeItem.pinyin})”！`);
     }
   };
 
-  const handleDictationPeek = () => {
-    if (!writerRef.current) return;
-    writerRef.current.showOutline();
-    setTimeout(() => {
-      if (writerMode === 'dictation') {
-        writerRef.current?.hideOutline();
-      }
-    }, 1400);
+  const handleFreehandChecked = (res) => {
+    if (!activeItem) return;
+    setSessionSolved((prev) => ({ ...prev, [activeItem.char]: true }));
+    if (res.passed) {
+      onMarkCharMastered(activeItem.char);
+    }
+    playAudioKey(activeItem.audioKey, { fallbackText: `${activeItem.char}，${activeItem.word}` });
+  };
+
+  const handleFreehandConfirmed = () => {
+    if (!activeItem) return;
+    setSessionSolved((prev) => ({ ...prev, [activeItem.char]: true }));
+    onMarkCharMastered(activeItem.char);
   };
 
   // --- Part B: Guided Mini-Writing State ---
@@ -277,7 +233,7 @@ export default function WritingStage({
           </div>
 
           <div className="hanzi-studio-grid">
-            {/* Left: Interactive Tianzige Canvas */}
+            {/* Left: Interactive Tianzige Whole-Character Dictation Pad OR Stroke-Order Animation */}
             <div className="tianzige-wrapper">
               <div className="mode-pills">
                 <button
@@ -289,7 +245,7 @@ export default function WritingStage({
                     playAudioKey(activeItem.audioKey, { fallbackText: activeItem.word });
                   }}
                 >
-                  <HelpCircle size={13} /> 听写挑战
+                  <HelpCircle size={13} /> 整字听写
                 </button>
                 <button
                   id="hanzi-mode-watch"
@@ -301,26 +257,36 @@ export default function WritingStage({
                 </button>
               </div>
 
-              <div className="tianzige-box" aria-label="田字格手写区">
-                <div ref={svgHostRef} className="tianzige-svg-host" />
-              </div>
+              {writerMode === 'dictation' ? (
+                <FreehandDictationPad
+                  char={activeItem.char}
+                  charData={ALL_HANZI_DATA[activeItem.char]}
+                  size={260}
+                  promptStatus={`请听读音，自由写出整个汉字「${activeItem.dictationPrompt} (${activeItem.pinyin})」，写完后点「写好了，检查」！`}
+                  onEvaluated={handleFreehandChecked}
+                  onManualConfirm={handleFreehandConfirmed}
+                />
+              ) : (
+                <>
+                  <div className="tianzige-box" aria-label="田字格笔顺示范区">
+                    <div ref={svgHostRef} className="tianzige-svg-host" />
+                  </div>
 
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                <button className="btn-secondary" style={{ padding: '7px 13px', fontSize: 12.5 }} onClick={handleReplay}>
-                  <RotateCcw size={13} /> {writerMode === 'watch' ? '重播笔顺' : '重写一遍'}
-                </button>
-              </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <button
+                      className="btn-secondary"
+                      style={{ padding: '7px 13px', fontSize: 12.5 }}
+                      onClick={handleReplayWatch}
+                    >
+                      <RotateCcw size={13} /> 重播笔顺
+                    </button>
+                  </div>
 
-              <div
-                className={`status-toast ${
-                  quizStatus.includes('满分') || quizStatus.includes('完成啦') || quizStatus.includes('写完啦')
-                    ? 'success'
-                    : 'info'
-                }`}
-                style={{ width: '100%' }}
-              >
-                {quizStatus}
-              </div>
+                  <div className="status-toast info" style={{ width: '100%' }}>
+                    {quizStatus}
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Right: Dictation Prompt (No spelling spoilers until written!) */}

@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import HanziWriter from 'hanzi-writer';
 import {
   CalendarCheck,
   BarChart3,
@@ -9,10 +8,6 @@ import {
   CheckCircle2,
   Mic,
   Timer,
-  RotateCcw,
-  Eye,
-  PenTool,
-  HelpCircle,
   Trophy,
   Trash2,
   Sparkles,
@@ -32,12 +27,13 @@ import {
   pickBestAlternative,
 } from '../utils/readingAlign';
 import { buildReadingMissedEntries, getCharPinyin } from '../utils/autoNotebook';
+import FreehandDictationPad from './FreehandDictationPad';
 
 const TASK_META = [
   { id: 't1', num: '1', short: '认字', title: '认字听音关', desc: '10 字拼音组词（含生词本）' },
   { id: 't2', num: '2', short: '词义', title: '词义小测验', desc: '多课重点词解释（最多 8 题）' },
   { id: 't3', num: '3', short: '闯关', title: '趣味小游戏', desc: '辨字形与品读妙句（最多 8 题）' },
-  { id: 't4', num: '4', short: '听写', title: '田字格听写', desc: '10 字盲写听写（含生词本）' },
+  { id: 't4', num: '4', short: '听写', title: '整字听写', desc: '10 字整字默写完后统一批改' },
   { id: 't5', num: '5', short: '朗读', title: '限时朗读抽查', desc: '3 段课文/古诗红绿打分' },
 ];
 
@@ -263,13 +259,10 @@ export default function DailyHomework({
   const [t2Ans, setT2Ans] = useState(() => initialBoot.t2Ans);
   const [t3Ans, setT3Ans] = useState(() => initialBoot.t3Ans);
 
-  // --- Task 4: Tianzige Dictation (10 chars, NO peek, NO top character spoilers) ---
+  // --- Task 4: Whole-Character Freehand Dictation (10 chars, NO peek, NO top spoilers) ---
   const [t4Idx, setT4Idx] = useState(() => initialBoot.t4Idx);
   const [t4Scores, setT4Scores] = useState(() => initialBoot.t4Scores); // { [char]: score0to100 }
   const [t4Skipped, setT4Skipped] = useState(() => initialBoot.t4Skipped || {}); // { [char]: true }
-  const [t4Status, setT4Status] = useState('请听读音，在田字格内按正确笔顺默写出这个字！');
-  const svgHostRef = useRef(null);
-  const writerRef = useRef(null);
 
   // --- Task 5: Timed Reading Aloud (3 paragraphs / poems) ---
   const task5List = hw.task5List || (hw.task5 ? [hw.task5] : []);
@@ -369,7 +362,6 @@ export default function DailyHomework({
       setT4Idx(0);
       setT4Scores({});
       setT4Skipped({});
-      setT4Status('请听读音，在田字格内按正确笔顺默写出这个字！');
       setT5Idx(0);
       setT5Running(false);
       setT5SecondsLeft(nextLimit || 60);
@@ -394,91 +386,58 @@ export default function DailyHomework({
     };
   }, [stopT5Hardware]);
 
-  // --- Task 4 HanziWriter Effect (Strict Dictation: NO outline, NO peek) ---
+  // --- Task 4 Whole-Character Dictation Handlers ---
   const activeWriteItem = hw.task4[Math.min(t4Idx, Math.max(0, hw.task4.length - 1))];
-  useEffect(() => {
-    if (activeTab !== 'today' || activeTask !== 't4' || !svgHostRef.current || !activeWriteItem) {
-      return;
-    }
-    svgHostRef.current.innerHTML = '';
-    const alreadySkipped = Boolean(t4Skipped[activeWriteItem.char]);
-    const alreadyScore = t4Scores[activeWriteItem.char];
-    setT4Status(
-      alreadySkipped
-        ? `已跳过并记入生词本：正确汉字为“${activeWriteItem.char}”（${activeWriteItem.word}）。可重写或进入下一个字！`
-        : alreadyScore !== undefined
-          ? `已完成本字（得分 ${alreadyScore} 分）：“${activeWriteItem.char}”（${activeWriteItem.word}）！`
-          : `听写第 ${t4Idx + 1}/${hw.task4.length} 字：请听读音，默写出“${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})”！`
-    );
 
-    const writer = HanziWriter.create(svgHostRef.current, activeWriteItem.char, {
-      width: 240,
-      height: 240,
-      padding: 16,
-      showOutline: false,
-      showCharacter: false,
-      strokeColor: '#1f2a24',
-      radicalColor: '#2b6751',
-      outlineColor: '#d9d0c1',
-      drawingColor: '#2b6751',
-      drawingWidth: 16,
-      showHintAfterMisses: 3,
-      highlightOnComplete: true,
-      charDataLoader: (char, onComplete, onError) => {
-        const localData = ALL_HANZI_DATA[char];
-        if (localData) onComplete(localData);
-        else onError?.(new Error(`Missing stroke data for ${char}`));
-      },
-    });
-    writerRef.current = writer;
-
-    writer.quiz({
-      onMistake: () => {
-        setT4Status('这一笔有点偏差，再认真想一想笔顺！');
-      },
-      onCorrectStroke: (data) => {
-        setT4Status(`写得真稳！已完成 ${data.strokeNum + 1} 笔，还剩 ${data.strokesRemaining} 笔。`);
-      },
-      onComplete: (summary) => {
-        hasLiveInteractionRef.current = true;
-        const m = summary.totalMistakes;
-        const charScore = m <= 1 ? 100 : m <= 3 ? 90 : m <= 6 ? 80 : 70;
-        setT4Skipped((prev) => {
-          if (!prev[activeWriteItem.char]) return prev;
-          const next = { ...prev };
-          delete next[activeWriteItem.char];
-          return next;
+  const handleT4Evaluated = useCallback(
+    (res) => {
+      if (!activeWriteItem) return;
+      hasLiveInteractionRef.current = true;
+      setT4Skipped((prev) => {
+        if (!prev[activeWriteItem.char]) return prev;
+        const next = { ...prev };
+        delete next[activeWriteItem.char];
+        return next;
+      });
+      setT4Scores((prev) => ({
+        ...prev,
+        [activeWriteItem.char]: Math.max(prev[activeWriteItem.char] || 0, res.score),
+      }));
+      if (!res.passed && onAutoSaveWords) {
+        onAutoSaveWords({
+          word: activeWriteItem.word || activeWriteItem.char,
+          pinyin: activeWriteItem.pinyin || getCharPinyin(activeWriteItem.char),
+          audioKey: activeWriteItem.audioKey || null,
+          zh: activeWriteItem.tipZh || `听写易错字“${activeWriteItem.char}”：${activeWriteItem.word}`,
+          en: activeWriteItem.en || '',
+          source: 'homework',
+          lessonLabel: activeWriteItem.lessonLabel || '',
         });
-        setT4Scores((prev) => ({
-          ...prev,
-          [activeWriteItem.char]: Math.max(prev[activeWriteItem.char] || 0, charScore),
-        }));
-        if (m >= 2 && onAutoSaveWords) {
-          onAutoSaveWords({
-            word: activeWriteItem.word || activeWriteItem.char,
-            pinyin: activeWriteItem.pinyin || getCharPinyin(activeWriteItem.char),
-            audioKey: activeWriteItem.audioKey || null,
-            zh: activeWriteItem.tipZh || `听写易错字“${activeWriteItem.char}”：${activeWriteItem.word}`,
-            en: activeWriteItem.en || '',
-            source: 'homework',
-            lessonLabel: activeWriteItem.lessonLabel || '',
-          });
-        }
-        setT4Status(
-          m === 0
-            ? `满分 100 分！“${activeWriteItem.char}”（${activeWriteItem.word}）零失误一气呵成！`
-            : `完成啦！“${activeWriteItem.char}”（${activeWriteItem.word}）失误 ${m} 次，本字得分 ${charScore} 分！`
-        );
-        playAudioKey(activeWriteItem.audioKey, {
-          fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
-        });
-      },
-    });
+      }
+      playAudioKey(activeWriteItem.audioKey, {
+        fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
+      });
+    },
+    [activeWriteItem, onAutoSaveWords]
+  );
 
-    return () => {
-      writerRef.current = null;
-    };
-  }, [activeTab, activeTask, activeWriteItem, hw.task4.length, t4Idx, onAutoSaveWords]);
+  const handleT4ManualConfirm = useCallback(
+    (res) => {
+      if (!activeWriteItem) return;
+      hasLiveInteractionRef.current = true;
+      setT4Skipped((prev) => {
+        if (!prev[activeWriteItem.char]) return prev;
+        const next = { ...prev };
+        delete next[activeWriteItem.char];
+        return next;
+      });
+      setT4Scores((prev) => ({
+        ...prev,
+        [activeWriteItem.char]: Math.max(prev[activeWriteItem.char] || 0, res.score),
+      }));
+    },
+    [activeWriteItem]
+  );
 
   const handleSkipT4Char = () => {
     if (!activeWriteItem) return;
@@ -496,9 +455,6 @@ export default function DailyHomework({
         lessonLabel: activeWriteItem.lessonLabel || '',
       });
     }
-    setT4Status(
-      `已跳过并自动收入生词本：正确汉字为“${activeWriteItem.char}”（${activeWriteItem.word}）。`
-    );
     playAudioKey(activeWriteItem.audioKey, {
       fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
     });
@@ -1761,52 +1717,49 @@ export default function DailyHomework({
               {(() => {
                 const t4SolvedActive = t4Scores[activeWriteItem.char] !== undefined;
                 const t4SkippedActive = Boolean(t4Skipped[activeWriteItem.char]);
+                const padPrompt = t4SkippedActive
+                  ? `已跳过并自动收入生词本：正确汉字为“${activeWriteItem.char}”（${activeWriteItem.word}）。可重写或点「下一个字」继续！`
+                  : t4SolvedActive
+                    ? `本字已记分（${t4Scores[activeWriteItem.char]} 分）：“${activeWriteItem.char}”（${activeWriteItem.word}）。可直接点「下一个字」或重新书写！`
+                    : `听写第 ${t4Idx + 1}/${hw.task4.length} 字：先完整写出整个汉字「${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})」，再点「写好了，检查」！`;
+
                 return (
                   <div className="hanzi-studio-grid">
-                    <div className="tianzige-wrapper">
-                      <div className="tianzige-box" style={{ width: 256, height: 256 }}>
-                        <div ref={svgHostRef} className="tianzige-svg-host" />
-                      </div>
-
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                        <button
-                          id="daily-t4-audio-btn"
-                          className="btn-primary"
-                          style={{ padding: '7px 14px', fontSize: 13 }}
-                          onClick={() =>
-                            playAudioKey(activeWriteItem.audioKey, {
-                              fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
-                            })
-                          }
-                        >
-                          <Volume2 size={14} /> 听读音
-                        </button>
-                        {!t4SolvedActive && (
+                    <FreehandDictationPad
+                      char={activeWriteItem.char}
+                      charData={ALL_HANZI_DATA[activeWriteItem.char]}
+                      size={256}
+                      promptStatus={padPrompt}
+                      onEvaluated={handleT4Evaluated}
+                      onManualConfirm={handleT4ManualConfirm}
+                      extraButtons={
+                        <>
                           <button
-                            id="daily-t4-skip-btn"
+                            id="daily-t4-audio-btn"
                             className="btn-secondary"
-                            style={{ padding: '7px 12px', fontSize: 12.5 }}
-                            onClick={handleSkipT4Char}
-                            title="实在想不起来时可跳过（记 0 分并自动加入生词本）"
+                            style={{ padding: '7px 13px', fontSize: 12.5 }}
+                            onClick={() =>
+                              playAudioKey(activeWriteItem.audioKey, {
+                                fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
+                              })
+                            }
                           >
-                            不会写 / 跳过
+                            <Volume2 size={14} /> 听读音
                           </button>
-                        )}
-                      </div>
-
-                      <div
-                        className={`status-toast ${
-                          t4SkippedActive
-                            ? 'info'
-                            : t4Status.includes('满分') || t4Status.includes('完成')
-                              ? 'success'
-                              : 'info'
-                        }`}
-                        style={{ width: '100%' }}
-                      >
-                        {t4Status}
-                      </div>
-                    </div>
+                          {!t4SolvedActive && (
+                            <button
+                              id="daily-t4-skip-btn"
+                              className="btn-secondary"
+                              style={{ padding: '7px 12px', fontSize: 12.5 }}
+                              onClick={handleSkipT4Char}
+                              title="实在想不起来时可跳过（记 0 分并自动加入生词本）"
+                            >
+                              不会写 / 跳过
+                            </button>
+                          )}
+                        </>
+                      }
+                    />
 
                     <div className="char-detail-panel">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
