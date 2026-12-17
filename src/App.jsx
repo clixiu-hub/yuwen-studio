@@ -30,7 +30,7 @@ import {
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v17';
+export const APP_VERSION = 'v18';
 
 function parseHashRoute() {
   try {
@@ -700,6 +700,7 @@ export default function App() {
           <DailyHomework
             showEnglish={showEnglish}
             progressByLesson={progressByLesson}
+            savedWords={savedWords}
             dailyRecords={dailyRecords}
             dailyDraft={dailyDraft}
             appVersion={APP_VERSION}

@@ -221,33 +221,59 @@ export default function WritingStage({
       {/* PART A: Tianzige Hanzi Dictation Studio */}
       {activeTab === 'hanzi' && hasWritingChars && activeItem && (
         <div className="challenge-card">
-          {/* Characters Selector (Characters hidden as ？ during dictation until mastered/written!) */}
-          <div className="char-selector-strip" role="tablist" aria-label="本课听写生字列表">
+          {/* Numbered-only progress strip (1..N) — ZERO characters or pinyin shown above! */}
+          <div
+            id="writing-progress-dots"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+              marginBottom: 16,
+            }}
+            role="tablist"
+            aria-label="本课听写进度"
+          >
             {lesson.writingChars.map((item, idx) => {
               const isDone = masteredChars.includes(item.char);
               const isCurrent = selectedIdx === idx;
-              const tileRevealed =
-                writerMode === 'watch' ||
-                Boolean(sessionSolved[item.char]) ||
-                (isDone && !isCurrent);
               return (
                 <button
                   key={item.char}
                   role="tab"
                   aria-selected={isCurrent}
-                  className={`char-tile ${isCurrent ? 'active' : ''}`}
+                  className={`select-chip ${isCurrent ? 'active' : ''}`}
+                  style={{
+                    minWidth: 40,
+                    justifyContent: 'center',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    background: isCurrent
+                      ? 'var(--brand-green)'
+                      : isDone
+                        ? '#e7f5ec'
+                        : 'var(--bg-surface)',
+                    color: isCurrent
+                      ? '#fff'
+                      : isDone
+                        ? '#166534'
+                        : 'var(--ink-secondary)',
+                    borderColor: isCurrent
+                      ? 'var(--brand-green)'
+                      : isDone
+                        ? '#86cb9f'
+                        : 'var(--border-subtle)',
+                  }}
+                  title={isDone ? `第 ${idx + 1} 字：已掌握` : `第 ${idx + 1} 字：待听写`}
                   onClick={() => setSelectedIdx(idx)}
                 >
-                  <span className="char-tile-hanzi">{tileRevealed ? item.char : '？'}</span>
-                  <span className="char-tile-py">{item.pinyin}</span>
-                  {isDone && (
-                    <span className="char-tile-check" title="已掌握">
-                      <Check size={11} strokeWidth={3} />
-                    </span>
-                  )}
+                  {isDone ? `✓ ${idx + 1}` : `${idx + 1}`}
                 </button>
               );
             })}
+            <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginLeft: 4 }}>
+              已掌握 {masteredChars.length} / {lesson.writingChars.length} 字
+            </span>
           </div>
 
           <div className="hanzi-studio-grid">
@@ -283,15 +309,6 @@ export default function WritingStage({
                 <button className="btn-secondary" style={{ padding: '7px 13px', fontSize: 12.5 }} onClick={handleReplay}>
                   <RotateCcw size={13} /> {writerMode === 'watch' ? '重播笔顺' : '重写一遍'}
                 </button>
-                {writerMode === 'dictation' && (
-                  <button
-                    className="btn-secondary"
-                    style={{ padding: '7px 13px', fontSize: 12.5 }}
-                    onClick={handleDictationPeek}
-                  >
-                    <Eye size={13} /> 偷看 1 秒
-                  </button>
-                )}
               </div>
 
               <div

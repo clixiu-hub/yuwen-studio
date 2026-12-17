@@ -78,34 +78,159 @@ export function detectLearnedLessonIds(progressByLesson) {
 }
 
 /**
- * Generates a balanced 5-task Daily Review & Homework set from the selected learned lessons:
- *  Task 1: Character Recognition (5 new chars -> match char to pinyin & word)
- *  Task 2: Word Meaning Quiz (4 wordMeaning items)
- *  Task 3: Mixed Mini-Game Review (2 lookAlikes + 2 comprehension items)
- *  Task 4: Tianzige Writing Practice (3 writingChars)
- *  Task 5: Timed Reading Aloud Paragraph/Poem (1 paragraph/poem)
+ * Balanced round-robin sampler across lessons so multi-lesson homework
+ * genuinely mixes questions from several classes rather than clustering in one.
  */
-export function generateDailyHomework({ lessonIds, dateKey = getTodayKey(), variant = 0 }) {
+function pickBalancedAcrossLessons(items, count, rng, keyFn = (x) => x.id || x.char) {
+  const byLesson = new Map();
+  for (const item of items) {
+    const lid = item.lessonId || 'other';
+    if (!byLesson.has(lid)) byLesson.set(lid, []);
+    byLesson.get(lid).push(item);
+  }
+  const buckets = shuffleWithRng([...byLesson.values()], rng).map((list) =>
+    shuffleWithRng(list, rng)
+  );
+  const picked = [];
+  const seen = new Set();
+  let progressed = true;
+  while (picked.length < count && progressed) {
+    progressed = false;
+    for (const bucket of buckets) {
+      while (bucket.length > 0) {
+        const candidate = bucket.shift();
+        const key = keyFn(candidate);
+        if (!seen.has(key)) {
+          seen.add(key);
+          picked.push(candidate);
+          progressed = true;
+          break;
+        }
+      }
+      if (picked.length >= count) break;
+    }
+  }
+  return shuffleWithRng(picked, rng);
+}
+
+function buildMaskPrompt(word, targetChar) {
+  if (!word || !word.includes(targetChar)) return '___';
+  return word.replace(targetChar, ' ___ ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Generates a richer, ~20-minute 5-task Daily Review & Homework set combining multiple learned classes
+ * plus characters/words from the child's Unknown Notebook (我的生词本):
+ *  Task 1: Character Recognition (10 items — prioritizes 生词本 + mixed across classes)
+ *  Task 2: Word Meaning Quiz (8 items — prioritizes 生词本 + mixed across classes)
+ *  Task 3: Mixed Mini-Game Review (4 lookAlikes + 4 comprehension = 8 items)
+ *  Task 4: Tianzige Dictation Spelling Test (10 chars — prioritizes 生词本 + mixed across classes)
+ *  Task 5: Timed Reading Aloud (3 paragraphs/poems mixed across classes)
+ */
+export function generateDailyHomework({
+  lessonIds,
+  savedWords = [],
+  dateKey = getTodayKey(),
+  variant = 0,
+}) {
   const validIds = (lessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
   const activeIds = validIds.length > 0 ? validIds : [READY_LESSON_IDS[0]];
   const lessons = activeIds.map((id) => LESSONS_BY_ID[id]);
 
+  // Extract normalized notebook words & Hanzi chars (most-missed / newest first)
+  const sortedNotebook = [...(savedWords || [])].sort(
+    (a, b) => (b.missCount || 1) - (a.missCount || 1) || (b.lastMissedAt || b.addedAt || 0) - (a.lastMissedAt || a.addedAt || 0)
+  );
+  const notebookWordsSet = new Set(sortedNotebook.map((w) => w.word).filter(Boolean));
+  const notebookCharsOrdered = [];
+  const notebookCharMeta = new Map();
+  for (const entry of sortedNotebook) {
+    const chars = extractHanzi(entry.word || '');
+    for (const ch of chars) {
+      if (!notebookCharMeta.has(ch)) {
+        notebookCharsOrdered.push(ch);
+        notebookCharMeta.set(ch, entry);
+      }
+    }
+  }
+
+  // Keep seed deterministic for today's lesson scope + variant
   const seedStr = `${dateKey}|${activeIds.slice().sort().join(',')}|v${variant}`;
   const rng = mulberry32(hashString(seedStr));
 
-  // --- Task 1: Character Recognition (5 items) ---
-  const allNewChars = lessons.flatMap((L) =>
+  // Global lookup registries across all 27 lessons (for notebook character enrichment & fallback distractors)
+  const globalNewCharByChar = new Map();
+  const globalWriteCharByChar = new Map();
+  const globalCharPool = [];
+  for (const lid of READY_LESSON_IDS) {
+    const L = LESSONS_BY_ID[lid];
+    const lbl = `第 ${L.lessonNumber} 课《${L.title}》`;
+    for (const nc of L.newCharacters || []) {
+      const enriched = { ...nc, lessonId: L.id, lessonLabel: lbl };
+      globalCharPool.push(enriched);
+      if (!globalNewCharByChar.has(nc.char)) globalNewCharByChar.set(nc.char, enriched);
+    }
+    for (const wc of L.writingChars || []) {
+      if (!globalWriteCharByChar.has(wc.char)) {
+        globalWriteCharByChar.set(wc.char, { ...wc, lessonId: L.id, lessonLabel: lbl });
+      }
+    }
+  }
+
+  // --- Task 1: Character Recognition (10 items; up to 4 from 生词本 + balanced across lessons) ---
+  const selectedNewChars = lessons.flatMap((L) =>
     (L.newCharacters || []).map((nc) => ({
       ...nc,
       lessonId: L.id,
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
+      fromNotebook: false,
     }))
   );
-  // Fallback distractor pool across all ready lessons so we always have 4 distinct options
-  const globalCharPool = READY_LESSON_IDS.flatMap((id) => LESSONS_BY_ID[id].newCharacters || []);
+  const t1NotebookCandidates = [];
+  for (const ch of notebookCharsOrdered) {
+    const found = globalNewCharByChar.get(ch);
+    if (found) {
+      t1NotebookCandidates.push({
+        ...found,
+        lessonLabel: `生词本 · ${found.lessonLabel}`,
+        fromNotebook: true,
+      });
+    }
+    if (t1NotebookCandidates.length >= 4) break;
+  }
+  const t1Picked = [];
+  const t1SeenChars = new Set();
+  for (const item of t1NotebookCandidates) {
+    if (!t1SeenChars.has(item.char)) {
+      t1SeenChars.add(item.char);
+      t1Picked.push(item);
+    }
+  }
+  const t1Rest = pickBalancedAcrossLessons(
+    selectedNewChars.filter((c) => !t1SeenChars.has(c.char)),
+    Math.max(0, 10 - t1Picked.length),
+    rng,
+    (c) => c.char
+  );
+  for (const item of t1Rest) {
+    t1SeenChars.add(item.char);
+    t1Picked.push(item);
+  }
+  // If only 1 short lesson was selected and total < 10, top up from global pool? Keep within selected lessons + notebook cleanly unless < 5
+  if (t1Picked.length < 10) {
+    const extraNew = pickBalancedAcrossLessons(
+      globalCharPool.filter((c) => !t1SeenChars.has(c.char)),
+      10 - t1Picked.length,
+      rng,
+      (c) => c.char
+    );
+    for (const item of extraNew) {
+      t1SeenChars.add(item.char);
+      t1Picked.push({ ...item, fromNotebook: false });
+    }
+  }
 
-  const pickedChars = shuffleWithRng(allNewChars, rng).slice(0, 5);
-  const task1Items = pickedChars.map((item, idx) => {
+  const task1Items = t1Picked.slice(0, 10).map((item, idx) => {
     const distractors = shuffleWithRng(
       globalCharPool.filter((c) => c.char !== item.char && c.pinyin !== item.pinyin),
       rng
@@ -129,23 +254,37 @@ export function generateDailyHomework({ lessonIds, dateKey = getTodayKey(), vari
       audioKey: item.audioKey,
       meaningZh: item.meaningZh,
       lessonLabel: item.lessonLabel,
+      fromNotebook: Boolean(item.fromNotebook),
       options,
     };
   });
 
-  // --- Task 2: Word Meaning Quiz (4 items) ---
+  // --- Task 2: Word Meaning Quiz (8 items; prioritizes 生词本 + balanced across lessons) ---
   const allWordMeanings = lessons.flatMap((L) =>
     (L.challenges?.wordMeanings || []).map((wm) => ({
       ...wm,
+      id: `${L.id}-${wm.id}`,
+      lessonId: L.id,
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
+      fromNotebook: notebookWordsSet.has(wm.word),
     }))
   );
-  const task2Items = shuffleWithRng(allWordMeanings, rng).slice(0, 4);
+  const t2NotebookFirst = allWordMeanings.filter((q) => q.fromNotebook).slice(0, 3);
+  const t2Seen = new Set(t2NotebookFirst.map((q) => q.id));
+  const t2Balanced = pickBalancedAcrossLessons(
+    allWordMeanings.filter((q) => !t2Seen.has(q.id)),
+    Math.max(0, 8 - t2NotebookFirst.length),
+    rng,
+    (q) => q.id
+  );
+  const task2Items = [...t2NotebookFirst, ...t2Balanced].slice(0, 8);
 
-  // --- Task 3: Mixed Mini-Games (2 lookAlikes + 2 comprehension) ---
+  // --- Task 3: Mixed Mini-Games (4 lookAlikes + 4 comprehension = 8 items, balanced across lessons) ---
   const allLookAlikes = lessons.flatMap((L) =>
     (L.challenges?.lookAlikes || []).map((q) => ({
       ...q,
+      id: `${L.id}-${q.id}`,
+      lessonId: L.id,
       kind: 'lookAlike',
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
     }))
@@ -153,61 +292,107 @@ export function generateDailyHomework({ lessonIds, dateKey = getTodayKey(), vari
   const allComps = lessons.flatMap((L) =>
     (L.challenges?.comprehension || []).map((q) => ({
       ...q,
+      id: `${L.id}-${q.id}`,
+      lessonId: L.id,
       kind: 'comprehension',
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
     }))
   );
-  const pickedLA = shuffleWithRng(allLookAlikes, rng).slice(0, 2);
-  const pickedComp = shuffleWithRng(allComps, rng).slice(0, 2);
+  const pickedLA = pickBalancedAcrossLessons(allLookAlikes, 4, rng, (q) => q.id);
+  const pickedComp = pickBalancedAcrossLessons(allComps, 4, rng, (q) => q.id);
   const task3Items = [...pickedLA, ...pickedComp];
 
-  // --- Task 4: Tianzige Writing (3 chars) ---
-  let writingPool = lessons.flatMap((L) =>
+  // --- Task 4: Tianzige Dictation Spelling Test (ALWAYS 10 chars; prioritizes 生词本 + mixed across classes) ---
+  const t4Picked = [];
+  const t4Seen = new Set();
+
+  // 1) Pull up to 5 writable characters from 我的生词本 (unknown character notebook) first!
+  for (const ch of notebookCharsOrdered) {
+    if (t4Picked.length >= 5) break;
+    const matchedWrite = globalWriteCharByChar.get(ch);
+    if (matchedWrite && !t4Seen.has(ch)) {
+      const nbEntry = notebookCharMeta.get(ch);
+      const cleanPrompt =
+        matchedWrite.dictationPrompt || buildMaskPrompt(nbEntry?.word || matchedWrite.word, ch);
+      t4Seen.add(ch);
+      t4Picked.push({
+        ...matchedWrite,
+        dictationPrompt: cleanPrompt,
+        lessonLabel: `生词本 · ${matchedWrite.lessonLabel}`,
+        fromNotebook: true,
+      });
+    }
+  }
+
+  // 2) Fill remaining slots up to 10 balanced across selected lessons' writingChars
+  const selectedWritingPool = lessons.flatMap((L) =>
     (L.writingChars || []).map((wc) => ({
       ...wc,
+      lessonId: L.id,
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
+      fromNotebook: false,
     }))
   );
-  // If user only selected a 略读课文 (like Lesson 3* with 0 writingChars), pull from Lesson 1 cleanly
-  if (writingPool.length === 0) {
-    const fallbackLesson = LESSONS_BY_ID[READY_LESSON_IDS[0]];
-    writingPool = (fallbackLesson.writingChars || []).map((wc) => ({
-      ...wc,
-      lessonLabel: `第 ${fallbackLesson.lessonNumber} 课《${fallbackLesson.title}》`,
-    }));
+  const t4Balanced = pickBalancedAcrossLessons(
+    selectedWritingPool.filter((w) => !t4Seen.has(w.char)),
+    Math.max(0, 10 - t4Picked.length),
+    rng,
+    (w) => w.char
+  );
+  for (const item of t4Balanced) {
+    t4Seen.add(item.char);
+    t4Picked.push(item);
   }
-  // Deduplicate by char
-  const uniqueWriteMap = new Map();
-  for (const w of shuffleWithRng(writingPool, rng)) {
-    if (!uniqueWriteMap.has(w.char)) uniqueWriteMap.set(w.char, w);
-  }
-  const task4Items = [...uniqueWriteMap.values()].slice(0, 3);
 
-  // --- Task 5: Timed Reading Aloud (1 paragraph or 1 poem) ---
-  const paraPool = lessons.flatMap((L) =>
+  // 3) If still < 10 (e.g. only 略读 lessons were selected), top up from global writing registry cleanly
+  if (t4Picked.length < 10) {
+    const globalWriteList = [...globalWriteCharByChar.values()].filter((w) => !t4Seen.has(w.char));
+    const extras = pickBalancedAcrossLessons(
+      globalWriteList,
+      10 - t4Picked.length,
+      rng,
+      (w) => w.char
+    );
+    for (const item of extras) {
+      t4Seen.add(item.char);
+      t4Picked.push({ ...item, fromNotebook: false });
+    }
+  }
+  const task4Items = shuffleWithRng(t4Picked.slice(0, 10), rng);
+
+  // --- Task 5: Timed Reading Aloud (3 paragraphs/poems mixed across classes!) ---
+  const buildParaEntry = (L, p, pIdx) => {
+    const text = p.sentences.map((s) => s.text).join('');
+    const charCount = extractHanzi(text).length;
+    return {
+      id: `${L.id}-${p.id || pIdx}`,
+      lessonId: L.id,
+      lessonTitle: L.title,
+      lessonNumber: L.lessonNumber,
+      isPoetry: Boolean(L.isPoetry),
+      complexPinyinMap: L.complexPinyinMap || {},
+      newCharacters: L.newCharacters || [],
+      writingChars: L.writingChars || [],
+      para: p,
+      charCount,
+      limitSeconds: L.isPoetry
+        ? 35
+        : Math.max(40, Math.ceil(charCount / 1.2 / 5) * 5),
+    };
+  };
+
+  const longParaPool = lessons.flatMap((L) =>
     (L.paragraphs || [])
-      .map((p) => {
-        const text = p.sentences.map((s) => s.text).join('');
-        const charCount = extractHanzi(text).length;
-        return {
-          lessonId: L.id,
-          lessonTitle: L.title,
-          lessonNumber: L.lessonNumber,
-          isPoetry: Boolean(L.isPoetry),
-          complexPinyinMap: L.complexPinyinMap || {},
-          newCharacters: L.newCharacters || [],
-          writingChars: L.writingChars || [],
-          para: p,
-          charCount,
-          limitSeconds: L.isPoetry
-            ? 35
-            : Math.max(40, Math.ceil(charCount / 1.2 / 5) * 5),
-        };
-      })
-      // Avoid picking tiny 1-sentence paragraph (like L1 p2) if longer paragraphs exist
+      .map((p, idx) => buildParaEntry(L, p, idx))
       .filter((item) => item.charCount >= 20)
   );
-  const pickedPara = shuffleWithRng(paraPool, rng)[0] || paraPool[0];
+  const allParaPool = lessons.flatMap((L) =>
+    (L.paragraphs || [])
+      .map((p, idx) => buildParaEntry(L, p, idx))
+      .filter((item) => item.charCount >= 10)
+  );
+  const sourceParaPool = longParaPool.length >= 3 ? longParaPool : allParaPool;
+  const task5List = pickBalancedAcrossLessons(sourceParaPool, 3, rng, (p) => p.id);
 
   return {
     id: `${dateKey}-v${variant}`,
@@ -219,6 +404,7 @@ export function generateDailyHomework({ lessonIds, dateKey = getTodayKey(), vari
     task2: task2Items,
     task3: task3Items,
     task4: task4Items,
-    task5: pickedPara,
+    task5List,
+    task5: task5List[0] || null, // Keep backwards-compatible alias
   };
 }

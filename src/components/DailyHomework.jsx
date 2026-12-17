@@ -34,11 +34,11 @@ import {
 import { buildReadingMissedEntries, getCharPinyin } from '../utils/autoNotebook';
 
 const TASK_META = [
-  { id: 't1', num: '1', short: '认字', title: '认字听音关', desc: '看生字选正确拼音与词语' },
-  { id: 't2', num: '2', short: '词义', title: '词义小测验', desc: '为学过的重点词选正确解释' },
-  { id: 't3', num: '3', short: '闯关', title: '趣味小游戏', desc: '随机抽取火眼金睛与品读妙句' },
-  { id: 't4', num: '4', short: '写字', title: '田字格写字', desc: '随机抽查 3 个生字笔顺书写' },
-  { id: 't5', num: '5', short: '朗读', title: '限时朗读抽查', desc: '红绿逐字追踪，真实打分' },
+  { id: 't1', num: '1', short: '认字', title: '认字听音关', desc: '10 字拼音组词（含生词本）' },
+  { id: 't2', num: '2', short: '词义', title: '词义小测验', desc: '多课重点词解释（最多 8 题）' },
+  { id: 't3', num: '3', short: '闯关', title: '趣味小游戏', desc: '辨字形与品读妙句（最多 8 题）' },
+  { id: 't4', num: '4', short: '听写', title: '田字格听写', desc: '10 字盲写听写（含生词本）' },
+  { id: 't5', num: '5', short: '朗读', title: '限时朗读抽查', desc: '3 段课文/古诗红绿打分' },
 ];
 
 function formatClock(sec) {
@@ -77,6 +77,7 @@ function hasAnyDraftWork(draft) {
     Object.keys(draft.t2Ans || {}).length > 0 ||
     Object.keys(draft.t3Ans || {}).length > 0 ||
     Object.keys(draft.t4Scores || {}).length > 0 ||
+    Object.keys(draft.t5Results || {}).length > 0 ||
     Boolean(draft.t5Result) ||
     Object.values(draft.importedScores || {}).some((v) => v !== null && v !== undefined)
   );
@@ -152,7 +153,9 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
       t3Ans: draft.t3Ans || {},
       t4Idx: typeof draft.t4Idx === 'number' ? draft.t4Idx : 0,
       t4Scores: draft.t4Scores || {},
-      t5Result: draft.t5Result || null,
+      t4Skipped: draft.t4Skipped || {},
+      t5Idx: typeof draft.t5Idx === 'number' ? draft.t5Idx : 0,
+      t5Results: draft.t5Results || {},
       importedScores,
       restoredFromRecord: false,
     };
@@ -175,7 +178,9 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
       t3Ans: snap?.t3Ans || {},
       t4Idx: typeof snap?.t4Idx === 'number' ? snap.t4Idx : 0,
       t4Scores: snap?.t4Scores || {},
-      t5Result: snap?.t5Result || null,
+      t4Skipped: snap?.t4Skipped || {},
+      t5Idx: typeof snap?.t5Idx === 'number' ? snap.t5Idx : 0,
+      t5Results: snap?.t5Results || {},
       importedScores: mergedScores,
       restoredFromRecord: true,
     };
@@ -194,7 +199,9 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
     t3Ans: {},
     t4Idx: 0,
     t4Scores: {},
-    t5Result: null,
+    t4Skipped: {},
+    t5Idx: 0,
+    t5Results: {},
     importedScores: { t1: null, t2: null, t3: null, t4: null, t5: null },
     restoredFromRecord: false,
   };
@@ -203,9 +210,10 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
 export default function DailyHomework({
   showEnglish,
   progressByLesson,
+  savedWords = [],
   dailyRecords,
   dailyDraft,
-  appVersion = 'v17',
+  appVersion = 'v18',
   onUpdateDailyDraft,
   onSaveDailyRecord,
   onDeleteDailyRecord,
@@ -231,6 +239,9 @@ export default function DailyHomework({
     initialBoot.restoredFromRecord ? '✓ 已自动恢复今日未完成的作业进度！' : ''
   );
 
+  // Snapshot savedWords on mount/reshuffle so auto-adding missed words mid-homework never reshuffles current questions!
+  const [notebookSnapshot, setNotebookSnapshot] = useState(() => savedWords || []);
+
   // Scores restored from today's previously saved record (e.g. from older build before draft answers existed)
   const [importedScores, setImportedScores] = useState(() => initialBoot.importedScores);
   const hasLiveInteractionRef = useRef(false);
@@ -240,10 +251,11 @@ export default function DailyHomework({
     () =>
       generateDailyHomework({
         lessonIds: selectedLessonIds,
+        savedWords: notebookSnapshot,
         dateKey: todayKey,
         variant,
       }),
-    [selectedLessonIds, todayKey, variant]
+    [selectedLessonIds, notebookSnapshot, todayKey, variant]
   );
 
   // --- Task 1, 2, 3 answer states: { [itemId]: { picked, solved, firstRight } } ---
@@ -251,21 +263,28 @@ export default function DailyHomework({
   const [t2Ans, setT2Ans] = useState(() => initialBoot.t2Ans);
   const [t3Ans, setT3Ans] = useState(() => initialBoot.t3Ans);
 
-  // --- Task 4: Tianzige Dictation (3 chars) ---
+  // --- Task 4: Tianzige Dictation (10 chars, NO peek, NO top character spoilers) ---
   const [t4Idx, setT4Idx] = useState(() => initialBoot.t4Idx);
   const [t4Scores, setT4Scores] = useState(() => initialBoot.t4Scores); // { [char]: score0to100 }
+  const [t4Skipped, setT4Skipped] = useState(() => initialBoot.t4Skipped || {}); // { [char]: true }
   const [t4Status, setT4Status] = useState('请听读音，在田字格内按正确笔顺默写出这个字！');
   const svgHostRef = useRef(null);
   const writerRef = useRef(null);
 
-  // --- Task 5: Timed Reading Aloud (1 paragraph / poem) ---
+  // --- Task 5: Timed Reading Aloud (3 paragraphs / poems) ---
+  const task5List = hw.task5List || (hw.task5 ? [hw.task5] : []);
+  const [t5Idx, setT5Idx] = useState(() =>
+    Math.min(initialBoot.t5Idx || 0, Math.max(0, task5List.length - 1))
+  );
+  const activeT5 = task5List[t5Idx] || task5List[0] || null;
   const [t5Running, setT5Running] = useState(false);
-  const [t5SecondsLeft, setT5SecondsLeft] = useState(hw.task5?.limitSeconds || 60);
+  const [t5SecondsLeft, setT5SecondsLeft] = useState(activeT5?.limitSeconds || 60);
   const [t5MicStatus, setT5MicStatus] = useState('idle');
   const [t5Transcript, setT5Transcript] = useState('');
   const [t5CharMarks, setT5CharMarks] = useState({});
   const [t5SentResets, setT5SentResets] = useState({});
-  const [t5Result, setT5Result] = useState(() => initialBoot.t5Result);
+  const [t5Results, setT5Results] = useState(() => initialBoot.t5Results || {}); // { [passageId]: result }
+  const activeT5Result = activeT5 ? t5Results[activeT5.id] || null : null;
 
   // Auto-persist today's live homework progress synchronously to both mirror key & App store
   useEffect(() => {
@@ -279,7 +298,9 @@ export default function DailyHomework({
       t3Ans,
       t4Idx,
       t4Scores,
-      t5Result,
+      t4Skipped,
+      t5Idx,
+      t5Results,
       importedScores,
       updatedAt: Date.now(),
     };
@@ -299,7 +320,9 @@ export default function DailyHomework({
     t3Ans,
     t4Idx,
     t4Scores,
-    t5Result,
+    t4Skipped,
+    t5Idx,
+    t5Results,
     importedScores,
     onUpdateDailyDraft,
   ]);
@@ -308,7 +331,7 @@ export default function DailyHomework({
   const t5RecRef = useRef(null);
   const t5RunningRef = useRef(false);
   const t5StartedAtRef = useRef(null);
-  const t5LimitRef = useRef(hw.task5?.limitSeconds || 60);
+  const t5LimitRef = useRef(activeT5?.limitSeconds || 60);
   const t5CommittedRef = useRef('');
   const t5LatestTranscriptRef = useRef('');
   const t5LatestMarksRef = useRef({});
@@ -345,14 +368,16 @@ export default function DailyHomework({
       setT3Ans({});
       setT4Idx(0);
       setT4Scores({});
-      setT4Status('请在田字格内按正确笔顺写出这个字！');
+      setT4Skipped({});
+      setT4Status('请听读音，在田字格内按正确笔顺默写出这个字！');
+      setT5Idx(0);
       setT5Running(false);
       setT5SecondsLeft(nextLimit || 60);
       setT5MicStatus('idle');
       setT5Transcript('');
       setT5CharMarks({});
       setT5SentResets({});
-      setT5Result(null);
+      setT5Results({});
       setImportedScores({ t1: null, t2: null, t3: null, t4: null, t5: null });
       t5LatestTranscriptRef.current = '';
       t5LatestMarksRef.current = {};
@@ -369,15 +394,21 @@ export default function DailyHomework({
     };
   }, [stopT5Hardware]);
 
-  // --- Task 4 HanziWriter Effect (Dictation-only, no outline spoiler) ---
-  const activeWriteItem = hw.task4[t4Idx];
+  // --- Task 4 HanziWriter Effect (Strict Dictation: NO outline, NO peek) ---
+  const activeWriteItem = hw.task4[Math.min(t4Idx, Math.max(0, hw.task4.length - 1))];
   useEffect(() => {
     if (activeTab !== 'today' || activeTask !== 't4' || !svgHostRef.current || !activeWriteItem) {
       return;
     }
     svgHostRef.current.innerHTML = '';
+    const alreadySkipped = Boolean(t4Skipped[activeWriteItem.char]);
+    const alreadyScore = t4Scores[activeWriteItem.char];
     setT4Status(
-      `听写模式：请听读音，默写出“${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})”！`
+      alreadySkipped
+        ? `已跳过并记入生词本：正确汉字为“${activeWriteItem.char}”（${activeWriteItem.word}）。可重写或进入下一个字！`
+        : alreadyScore !== undefined
+          ? `已完成本字（得分 ${alreadyScore} 分）：“${activeWriteItem.char}”（${activeWriteItem.word}）！`
+          : `听写第 ${t4Idx + 1}/${hw.task4.length} 字：请听读音，默写出“${activeWriteItem.dictationPrompt} (${activeWriteItem.pinyin})”！`
     );
 
     const writer = HanziWriter.create(svgHostRef.current, activeWriteItem.char, {
@@ -391,7 +422,7 @@ export default function DailyHomework({
       outlineColor: '#d9d0c1',
       drawingColor: '#2b6751',
       drawingWidth: 16,
-      showHintAfterMisses: 2,
+      showHintAfterMisses: 3,
       highlightOnComplete: true,
       charDataLoader: (char, onComplete, onError) => {
         const localData = ALL_HANZI_DATA[char];
@@ -403,7 +434,7 @@ export default function DailyHomework({
 
     writer.quiz({
       onMistake: () => {
-        setT4Status('这一笔有点偏差，再试试（错两次会自动提示笔顺）！');
+        setT4Status('这一笔有点偏差，再认真想一想笔顺！');
       },
       onCorrectStroke: (data) => {
         setT4Status(`写得真稳！已完成 ${data.strokeNum + 1} 笔，还剩 ${data.strokesRemaining} 笔。`);
@@ -412,10 +443,27 @@ export default function DailyHomework({
         hasLiveInteractionRef.current = true;
         const m = summary.totalMistakes;
         const charScore = m <= 1 ? 100 : m <= 3 ? 90 : m <= 6 ? 80 : 70;
+        setT4Skipped((prev) => {
+          if (!prev[activeWriteItem.char]) return prev;
+          const next = { ...prev };
+          delete next[activeWriteItem.char];
+          return next;
+        });
         setT4Scores((prev) => ({
           ...prev,
           [activeWriteItem.char]: Math.max(prev[activeWriteItem.char] || 0, charScore),
         }));
+        if (m >= 2 && onAutoSaveWords) {
+          onAutoSaveWords({
+            word: activeWriteItem.word || activeWriteItem.char,
+            pinyin: activeWriteItem.pinyin || getCharPinyin(activeWriteItem.char),
+            audioKey: activeWriteItem.audioKey || null,
+            zh: activeWriteItem.tipZh || `听写易错字“${activeWriteItem.char}”：${activeWriteItem.word}`,
+            en: activeWriteItem.en || '',
+            source: 'homework',
+            lessonLabel: activeWriteItem.lessonLabel || '',
+          });
+        }
         setT4Status(
           m === 0
             ? `满分 100 分！“${activeWriteItem.char}”（${activeWriteItem.word}）零失误一气呵成！`
@@ -430,7 +478,31 @@ export default function DailyHomework({
     return () => {
       writerRef.current = null;
     };
-  }, [activeTab, activeTask, activeWriteItem]);
+  }, [activeTab, activeTask, activeWriteItem, hw.task4.length, t4Idx, onAutoSaveWords]);
+
+  const handleSkipT4Char = () => {
+    if (!activeWriteItem) return;
+    hasLiveInteractionRef.current = true;
+    setT4Skipped((prev) => ({ ...prev, [activeWriteItem.char]: true }));
+    setT4Scores((prev) => ({ ...prev, [activeWriteItem.char]: prev[activeWriteItem.char] ?? 0 }));
+    if (onAutoSaveWords) {
+      onAutoSaveWords({
+        word: activeWriteItem.word || activeWriteItem.char,
+        pinyin: activeWriteItem.pinyin || getCharPinyin(activeWriteItem.char),
+        audioKey: activeWriteItem.audioKey || null,
+        zh: activeWriteItem.tipZh || `听写跳过字“${activeWriteItem.char}”：${activeWriteItem.word}`,
+        en: activeWriteItem.en || '',
+        source: 'homework',
+        lessonLabel: activeWriteItem.lessonLabel || '',
+      });
+    }
+    setT4Status(
+      `已跳过并自动收入生词本：正确汉字为“${activeWriteItem.char}”（${activeWriteItem.word}）。`
+    );
+    playAudioKey(activeWriteItem.audioKey, {
+      fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
+    });
+  };
 
   // --- Task 5 Tracking Helper ---
   const computeT5Tracking = useCallback((task5Data, transcript, charMarks, sentResets = {}) => {
@@ -519,15 +591,33 @@ export default function DailyHomework({
   }, []);
 
   const t5Tracking = useMemo(
-    () => computeT5Tracking(hw.task5, t5Transcript, t5CharMarks, t5SentResets),
-    [computeT5Tracking, hw.task5, t5Transcript, t5CharMarks, t5SentResets]
+    () => computeT5Tracking(activeT5, t5Transcript, t5CharMarks, t5SentResets),
+    [computeT5Tracking, activeT5, t5Transcript, t5CharMarks, t5SentResets]
   );
+
+  const handleSelectT5Passage = (nextIdx) => {
+    stopSpeaking();
+    stopT5Hardware();
+    const target = task5List[nextIdx] || task5List[0];
+    setT5Idx(nextIdx);
+    setT5Running(false);
+    setT5MicStatus('idle');
+    setT5SecondsLeft(target?.limitSeconds || 60);
+    setT5Transcript('');
+    setT5CharMarks({});
+    setT5SentResets({});
+    t5CommittedRef.current = '';
+    t5LatestTranscriptRef.current = '';
+    t5LatestMarksRef.current = {};
+    t5LatestResetsRef.current = {};
+  };
 
   const finishT5 = useCallback(
     (ranOutOfTime) => {
       stopT5Hardware();
+      if (!activeT5) return;
       const track = computeT5Tracking(
-        hw.task5,
+        activeT5,
         t5LatestTranscriptRef.current,
         t5LatestMarksRef.current,
         t5LatestResetsRef.current
@@ -542,8 +632,8 @@ export default function DailyHomework({
       const paceScore = attempted > 0 ? Math.round(paceMax * completionRatio) : 0;
       const score = Math.max(0, Math.min(100, accuracyCoverage + paceScore));
 
-      if (track.missedChars.length > 0 && onAutoSaveWords && hw.task5?.lessonId) {
-        const srcLesson = LESSONS_BY_ID[hw.task5.lessonId];
+      if (track.missedChars.length > 0 && onAutoSaveWords && activeT5.lessonId) {
+        const srcLesson = LESSONS_BY_ID[activeT5.lessonId];
         if (srcLesson) {
           const missedEntries = buildReadingMissedEntries(srcLesson, track.missedChars, 'homework', 8);
           if (missedEntries.length > 0) {
@@ -555,24 +645,28 @@ export default function DailyHomework({
       hasLiveInteractionRef.current = true;
       setT5Running(false);
       setT5MicStatus('idle');
-      setT5Result({
-        score,
-        okCount: track.okCount,
-        errCount: track.errCount,
-        unreadCount: track.unreadCount,
-        totalChars: track.total,
-        missedChars: track.missedChars.slice(0, 12),
-        elapsed,
-        attempted,
-      });
+      setT5Results((prev) => ({
+        ...prev,
+        [activeT5.id]: {
+          score,
+          okCount: track.okCount,
+          errCount: track.errCount,
+          unreadCount: track.unreadCount,
+          totalChars: track.total,
+          missedChars: track.missedChars.slice(0, 12),
+          elapsed,
+          attempted,
+        },
+      }));
     },
-    [computeT5Tracking, hw.task5, onAutoSaveWords, stopT5Hardware]
+    [computeT5Tracking, activeT5, onAutoSaveWords, stopT5Hardware]
   );
 
   const startT5 = () => {
+    if (!activeT5) return;
     stopSpeaking();
     stopT5Hardware();
-    const limit = hw.task5?.limitSeconds || 60;
+    const limit = activeT5.limitSeconds || 60;
     t5LimitRef.current = limit;
     t5StartedAtRef.current = Date.now();
     t5CommittedRef.current = '';
@@ -583,14 +677,19 @@ export default function DailyHomework({
 
     setT5SecondsLeft(limit);
     setT5Running(true);
-    setT5Result(null);
+    setT5Results((prev) => {
+      if (!prev[activeT5.id]) return prev;
+      const next = { ...prev };
+      delete next[activeT5.id];
+      return next;
+    });
     setT5Transcript('');
     setT5CharMarks({});
     setT5SentResets({});
     setT5MicStatus('idle');
 
     const sessionTargetHanzi = extractHanzi(
-      (hw.task5?.para?.sentences || []).map((s) => s.text).join('')
+      (activeT5.para?.sentences || []).map((s) => s.text).join('')
     );
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -667,7 +766,13 @@ export default function DailyHomework({
     const avg = done.reduce((sum, item) => sum + t4Scores[item.char], 0) / done.length;
     return Math.round(avg);
   }, [hw.task4, t4Scores]);
-  const liveT5Score = t5Result ? t5Result.score : null;
+  const liveT5Score = useMemo(() => {
+    if (!task5List.length) return null;
+    const done = task5List.filter((p) => t5Results[p.id]?.score !== undefined);
+    if (done.length < task5List.length) return null;
+    const avg = done.reduce((sum, p) => sum + t5Results[p.id].score, 0) / done.length;
+    return Math.round(avg);
+  }, [task5List, t5Results]);
 
   const t1Score = liveT1Score !== null ? liveT1Score : (importedScores.t1 ?? null);
   const t2Score = liveT2Score !== null ? liveT2Score : (importedScores.t2 ?? null);
@@ -696,12 +801,13 @@ export default function DailyHomework({
   const t2Solved = hw.task2.filter((it) => t2Ans[it.id]?.solved).length;
   const t3Solved = hw.task3.filter((it) => t3Ans[it.id]?.solved).length;
   const t4Solved = hw.task4.filter((it) => t4Scores[it.char] !== undefined).length;
+  const t5Solved = task5List.filter((p) => t5Results[p.id]?.score !== undefined).length;
   const partialLabels = {
     t1: t1Solved > 0 && t1Solved < hw.task1.length ? `${t1Solved}/${hw.task1.length} 题` : null,
     t2: t2Solved > 0 && t2Solved < hw.task2.length ? `${t2Solved}/${hw.task2.length} 题` : null,
     t3: t3Solved > 0 && t3Solved < hw.task3.length ? `${t3Solved}/${hw.task3.length} 题` : null,
     t4: t4Solved > 0 && t4Solved < hw.task4.length ? `${t4Solved}/${hw.task4.length} 字` : null,
-    t5: null,
+    t5: t5Solved > 0 && t5Solved < task5List.length ? `${t5Solved}/${task5List.length} 段` : null,
   };
 
   const completedTaskValues = Object.values(taskScores).filter((v) => v !== null);
@@ -739,7 +845,9 @@ export default function DailyHomework({
         t3Ans,
         t4Idx,
         t4Scores,
-        t5Result,
+        t4Skipped,
+        t5Idx,
+        t5Results,
         importedScores,
       },
     };
@@ -762,7 +870,9 @@ export default function DailyHomework({
     t3Ans,
     t4Idx,
     t4Scores,
-    t5Result,
+    t4Skipped,
+    t5Idx,
+    t5Results,
     importedScores,
   ]);
 
@@ -788,13 +898,25 @@ export default function DailyHomework({
     onSaveDailyRecord,
   ]);
 
+  const learnedIdsNow = useMemo(
+    () => detectLearnedLessonIds(progressByLesson),
+    [progressByLesson]
+  );
+  const missingLearnedCount = learnedIdsNow.filter((id) => !selectedLessonIds.includes(id)).length;
+
   const handleToggleLessonScope = (lessonId) => {
+    setNotebookSnapshot(savedWords || []);
     setSelectedLessonIds((prev) => {
       const exists = prev.includes(lessonId);
       if (exists && prev.length === 1) return prev; // Always keep at least 1 lesson
       const next = exists ? prev.filter((id) => id !== lessonId) : [...prev, lessonId];
-      const nextHw = generateDailyHomework({ lessonIds: next, dateKey: todayKey, variant });
-      resetHomeworkState(nextHw.task5?.limitSeconds);
+      const nextHw = generateDailyHomework({
+        lessonIds: next,
+        savedWords: savedWords || [],
+        dateKey: todayKey,
+        variant,
+      });
+      resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
       return next;
     });
   };
@@ -802,6 +924,7 @@ export default function DailyHomework({
   const handleToggleUnitScope = (unit) => {
     const unitIds = unit.lessons.filter((l) => l.ready).map((l) => l.id);
     if (unitIds.length === 0) return;
+    setNotebookSnapshot(savedWords || []);
     setSelectedLessonIds((prev) => {
       const allSelected = unitIds.every((id) => prev.includes(id));
       let next;
@@ -811,28 +934,54 @@ export default function DailyHomework({
       } else {
         next = Array.from(new Set([...prev, ...unitIds]));
       }
-      const nextHw = generateDailyHomework({ lessonIds: next, dateKey: todayKey, variant });
-      resetHomeworkState(nextHw.task5?.limitSeconds);
+      const nextHw = generateDailyHomework({
+        lessonIds: next,
+        savedWords: savedWords || [],
+        dateKey: todayKey,
+        variant,
+      });
+      resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
       return next;
     });
   };
 
+  const handleSyncAllLearnedScope = () => {
+    const next = Array.from(new Set([...selectedLessonIds, ...learnedIdsNow]));
+    setNotebookSnapshot(savedWords || []);
+    setSelectedLessonIds(next);
+    const nextHw = generateDailyHomework({
+      lessonIds: next,
+      savedWords: savedWords || [],
+      dateKey: todayKey,
+      variant,
+    });
+    resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
+  };
+
   const handleSelectAllScope = () => {
     const next = [...READY_LESSON_IDS];
+    setNotebookSnapshot(savedWords || []);
     setSelectedLessonIds(next);
-    const nextHw = generateDailyHomework({ lessonIds: next, dateKey: todayKey, variant });
-    resetHomeworkState(nextHw.task5?.limitSeconds);
+    const nextHw = generateDailyHomework({
+      lessonIds: next,
+      savedWords: savedWords || [],
+      dateKey: todayKey,
+      variant,
+    });
+    resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
   };
 
   const handleReshuffle = () => {
     const nextVariant = variant + 1;
+    setNotebookSnapshot(savedWords || []);
     setVariant(nextVariant);
     const nextHw = generateDailyHomework({
       lessonIds: selectedLessonIds,
+      savedWords: savedWords || [],
       dateKey: todayKey,
       variant: nextVariant,
     });
-    resetHomeworkState(nextHw.task5?.limitSeconds);
+    resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
   };
 
   const handleSaveTodayRecord = () => {
@@ -867,7 +1016,9 @@ export default function DailyHomework({
     setT3Ans(snap?.t3Ans || {});
     setT4Idx(typeof snap?.t4Idx === 'number' ? snap.t4Idx : 0);
     setT4Scores(snap?.t4Scores || {});
-    setT5Result(snap?.t5Result || null);
+    setT4Skipped(snap?.t4Skipped || {});
+    setT5Idx(typeof snap?.t5Idx === 'number' ? snap.t5Idx : 0);
+    setT5Results(snap?.t5Results || {});
     setImportedScores(nextScores);
     setActiveTask(firstUnfinishedTask(nextScores));
     setActiveTab('today');
@@ -1070,6 +1221,15 @@ export default function DailyHomework({
                 >
                   {scopeExpanded ? '收起选课面板 ▲' : '按单元勾选已学课文 ▾'}
                 </button>
+                {missingLearnedCount > 0 && (
+                  <button
+                    id="daily-scope-sync-learned-btn"
+                    className="select-chip active"
+                    onClick={handleSyncAllLearnedScope}
+                  >
+                    + 加入全部已学课文（共 {learnedIdsNow.length} 课）
+                  </button>
+                )}
                 {selectedLessonIds.length < READY_LESSON_IDS.length && (
                   <button
                     id="daily-scope-all-btn"
@@ -1195,8 +1355,8 @@ export default function DailyHomework({
             <div className="challenge-card">
               <div className="daily-task-head">
                 <div>
-                  <h3>任务 1 · 认字听音关（5 题 · 满分 100 分）</h3>
-                  <p>看汉字，选出正确的拼音和课文组词（一次选对得 20 分，重试选对得 10 分）。</p>
+                  <h3>任务 1 · 认字听音关（{hw.task1.length} 题 · 满分 100 分）</h3>
+                  <p>看汉字，选出正确的拼音和课文组词（优先抽查生词本 + 多课混合，一次选对得满分，重试选对得一半分）。</p>
                 </div>
                 {t1Score !== null && (
                   <span className="daily-big-score">{t1Score} / 100 分</span>
@@ -1211,7 +1371,24 @@ export default function DailyHomework({
                   return (
                     <div key={item.id} className="quiz-item">
                       <div className="daily-q-meta">
-                        <span>第 {idx + 1} 题 · {item.lessonLabel}</span>
+                        <span>
+                          第 {idx + 1} 题 · {item.lessonLabel}
+                          {item.fromNotebook && (
+                            <span
+                              style={{
+                                marginLeft: 6,
+                                padding: '1px 6px',
+                                borderRadius: 99,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: '#fde8e4',
+                                color: '#b42318',
+                              }}
+                            >
+                              🔖 生词本重点
+                            </span>
+                          )}
+                        </span>
                         {rec?.solved && (
                           <button
                             className="btn-secondary"
@@ -1497,13 +1674,13 @@ export default function DailyHomework({
             </div>
           )}
 
-          {/* ================= TASK 4: TIANZIGE WRITING ================= */}
+          {/* ================= TASK 4: TIANZIGE DICTATION (10 CHARS, NO PEEK, NO TOP SPOILERS) ================= */}
           {activeTask === 't4' && activeWriteItem && (
             <div className="challenge-card">
               <div className="daily-task-head">
                 <div>
-                  <h3>任务 4 · 田字格听写抽查（3 个字 · 满分 100 分）</h3>
-                  <p>听读音、看拼音默写随机抽出的 3 个生字，写完后自动揭晓汉字并记分！</p>
+                  <h3>任务 4 · 田字格听写抽查（{hw.task4.length} 个字 · 满分 100 分）</h3>
+                  <p>优先从「我的生词本」与多课一类字中抽取 {hw.task4.length} 个字盲写听写（无提示字表、不可偷看），写完后自动揭晓汉字并记分！</p>
                 </div>
                 {t4Score !== null && (
                   <span className="daily-big-score">{t4Score} / 100 分</span>
@@ -1512,33 +1689,78 @@ export default function DailyHomework({
 
               {renderRestoredBanner('t4', 't5', '进入任务 5：限时朗读抽查')}
 
-              <div className="char-selector-strip">
+              {/* Numbered-only progress bar (1..10) — ZERO characters or pinyin shown above! */}
+              <div
+                id="daily-t4-progress-dots"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  marginBottom: 16,
+                }}
+                role="tablist"
+                aria-label="听写进度（共 10 字）"
+              >
                 {hw.task4.map((item, idx) => {
                   const sc = t4Scores[item.char];
+                  const isSkipped = Boolean(t4Skipped[item.char]);
+                  const isAct = t4Idx === idx;
                   return (
                     <button
-                      key={item.char}
-                      className={`char-tile ${t4Idx === idx ? 'active' : ''}`}
+                      key={`dot-${idx}-${item.char}`}
+                      id={`daily-t4-dot-${idx}`}
+                      role="tab"
+                      aria-selected={isAct}
+                      className={`select-chip ${isAct ? 'active' : ''}`}
+                      style={{
+                        minWidth: 42,
+                        justifyContent: 'center',
+                        fontWeight: 700,
+                        fontSize: 13,
+                        background: isAct
+                          ? 'var(--brand-green)'
+                          : isSkipped
+                            ? '#fde8e4'
+                            : sc !== undefined
+                              ? '#e7f5ec'
+                              : 'var(--bg-surface)',
+                        color: isAct
+                          ? '#fff'
+                          : isSkipped
+                            ? '#b42318'
+                            : sc !== undefined
+                              ? '#166534'
+                              : 'var(--ink-secondary)',
+                        borderColor: isAct
+                          ? 'var(--brand-green)'
+                          : isSkipped
+                            ? '#f1b5aa'
+                            : sc !== undefined
+                              ? '#86cb9f'
+                              : 'var(--border-subtle)',
+                      }}
+                      title={
+                        isSkipped
+                          ? `第 ${idx + 1} 字：已跳过（0 分）`
+                          : sc !== undefined
+                            ? `第 ${idx + 1} 字：已完成（${sc} 分）`
+                            : `第 ${idx + 1} 字：待听写`
+                      }
                       onClick={() => setT4Idx(idx)}
                     >
-                      <span className="char-tile-hanzi">
-                        {sc === undefined ? '？' : item.char}
-                      </span>
-                      <span className="char-tile-py">
-                        {sc !== undefined ? `${sc}分` : item.pinyin}
-                      </span>
-                      {sc !== undefined && (
-                        <span className="char-tile-check">
-                          <Check size={11} strokeWidth={3} />
-                        </span>
-                      )}
+                      {isSkipped ? `✕ ${idx + 1}` : sc !== undefined ? `✓ ${idx + 1}` : `${idx + 1}`}
                     </button>
                   );
                 })}
+                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginLeft: 4 }}>
+                  已完成 {t4Solved} / {hw.task4.length} 字
+                </span>
               </div>
 
               {(() => {
                 const t4SolvedActive = t4Scores[activeWriteItem.char] !== undefined;
+                const t4SkippedActive = Boolean(t4Skipped[activeWriteItem.char]);
                 return (
                   <div className="hanzi-studio-grid">
                     <div className="tianzige-wrapper">
@@ -1548,42 +1770,65 @@ export default function DailyHomework({
 
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                         <button
-                          className="btn-secondary"
-                          style={{ padding: '6px 12px', fontSize: 12.5 }}
-                          onClick={() => {
-                            if (!writerRef.current) return;
-                            writerRef.current.showOutline();
-                            setTimeout(() => {
-                              writerRef.current?.hideOutline();
-                            }, 1400);
-                          }}
-                        >
-                          <Eye size={13} /> 偷看 1 秒
-                        </button>
-                        <button
                           id="daily-t4-audio-btn"
-                          className="btn-secondary"
-                          style={{ padding: '6px 12px', fontSize: 12.5 }}
+                          className="btn-primary"
+                          style={{ padding: '7px 14px', fontSize: 13 }}
                           onClick={() =>
                             playAudioKey(activeWriteItem.audioKey, {
                               fallbackText: `${activeWriteItem.char}，${activeWriteItem.word}`,
                             })
                           }
                         >
-                          <Volume2 size={13} /> 听读音
+                          <Volume2 size={14} /> 听读音
                         </button>
+                        {!t4SolvedActive && (
+                          <button
+                            id="daily-t4-skip-btn"
+                            className="btn-secondary"
+                            style={{ padding: '7px 12px', fontSize: 12.5 }}
+                            onClick={handleSkipT4Char}
+                            title="实在想不起来时可跳过（记 0 分并自动加入生词本）"
+                          >
+                            不会写 / 跳过
+                          </button>
+                        )}
                       </div>
 
-                      <div className={`status-toast ${t4Status.includes('满分') || t4Status.includes('完成') ? 'success' : 'info'}`} style={{ width: '100%' }}>
+                      <div
+                        className={`status-toast ${
+                          t4SkippedActive
+                            ? 'info'
+                            : t4Status.includes('满分') || t4Status.includes('完成')
+                              ? 'success'
+                              : 'info'
+                        }`}
+                        style={{ width: '100%' }}
+                      >
                         {t4Status}
                       </div>
                     </div>
 
                     <div className="char-detail-panel">
-                      <span className="unit-tag" style={{ alignSelf: 'flex-start' }}>
-                        来自：{activeWriteItem.lessonLabel}
-                      </span>
-                      <div className="char-big-meta" style={{ marginTop: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className="unit-tag">
+                          第 {t4Idx + 1} / {hw.task4.length} 字 · {activeWriteItem.lessonLabel}
+                        </span>
+                        {activeWriteItem.fromNotebook && (
+                          <span
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: 99,
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              background: '#fde8e4',
+                              color: '#b42318',
+                            }}
+                          >
+                            🔖 来自生词本
+                          </span>
+                        )}
+                      </div>
+                      <div className="char-big-meta" style={{ marginTop: 8 }}>
                         <span className="char-big-word">
                           {t4SolvedActive ? activeWriteItem.char : activeWriteItem.dictationPrompt}
                         </span>
@@ -1613,6 +1858,7 @@ export default function DailyHomework({
                         </button>
                         {t4Idx < hw.task4.length - 1 && (
                           <button
+                            id="daily-t4-next-btn"
                             className="btn-primary"
                             onClick={() => setT4Idx((i) => i + 1)}
                           >
@@ -1627,7 +1873,7 @@ export default function DailyHomework({
 
               {t4Score !== null && (
                 <div className="daily-next-footer">
-                  <span>任务 4 完成！3 个字平均得分 <strong>{t4Score} / 100</strong></span>
+                  <span>任务 4 完成！{hw.task4.length} 个字平均得分 <strong>{t4Score} / 100</strong></span>
                   <button className="btn-primary" onClick={() => setActiveTask('t5')}>
                     进入任务 5：限时朗读抽查 <ArrowRight size={15} />
                   </button>
@@ -1636,16 +1882,16 @@ export default function DailyHomework({
             </div>
           )}
 
-          {/* ================= TASK 5: TIMED READING ALOUD ================= */}
-          {activeTask === 't5' && hw.task5 && (
+          {/* ================= TASK 5: TIMED READING ALOUD (3 PASSAGES) ================= */}
+          {activeTask === 't5' && activeT5 && (
             <div className="challenge-card">
               <div className="daily-task-head">
                 <div>
                   <span className="unit-tag">
-                    随机抽查：第 {hw.task5.lessonNumber} 课《{hw.task5.lessonTitle}》· {hw.task5.para.sceneTitle}
+                    朗读 {t5Idx + 1}/{task5List.length} · 第 {activeT5.lessonNumber} 课《{activeT5.lessonTitle}》· {activeT5.para.sceneTitle}
                   </span>
-                  <h3 style={{ marginTop: 6 }}>任务 5 · 限时朗读抽查（满分 100 分）</h3>
-                  <p>打开麦克风大声读出下面这一段，读对变绿、漏读或读错变红！</p>
+                  <h3 style={{ marginTop: 6 }}>任务 5 · 限时朗读抽查（共 {task5List.length} 段 · 满分 100 分）</h3>
+                  <p>依次朗读下面 {task5List.length} 段课文或古诗，读对变绿、漏读或读错变红，完成后按 {task5List.length} 段平均分记分！</p>
                 </div>
                 <div
                   className={`clock-pill ${
@@ -1659,19 +1905,66 @@ export default function DailyHomework({
                   }`}
                 >
                   <Timer size={20} />
-                  {formatClock(t5Running ? t5SecondsLeft : hw.task5.limitSeconds)}
+                  {formatClock(t5Running ? t5SecondsLeft : activeT5.limitSeconds)}
                 </div>
               </div>
 
               {renderRestoredBanner('t5', null, '')}
 
+              {/* Multi-Passage Switcher (3 Readings) */}
+              <div
+                id="daily-t5-passage-tabs"
+                style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}
+                role="tablist"
+                aria-label="今日朗读段落列表"
+              >
+                {task5List.map((pItem, pIdx) => {
+                  const pRes = t5Results[pItem.id];
+                  const isAct = pIdx === t5Idx;
+                  return (
+                    <button
+                      key={pItem.id}
+                      id={`daily-t5-tab-${pIdx}`}
+                      role="tab"
+                      aria-selected={isAct}
+                      className={`select-chip ${isAct ? 'active' : ''}`}
+                      style={{
+                        padding: '6px 12px',
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        background: isAct
+                          ? 'var(--brand-green)'
+                          : pRes
+                            ? '#e7f5ec'
+                            : 'var(--bg-surface)',
+                        color: isAct ? '#fff' : pRes ? '#166534' : 'var(--ink-secondary)',
+                        borderColor: isAct
+                          ? 'var(--brand-green)'
+                          : pRes
+                            ? '#86cb9f'
+                            : 'var(--border-subtle)',
+                      }}
+                      onClick={() => handleSelectT5Passage(pIdx)}
+                    >
+                      朗读 {pIdx + 1} · 第{pItem.lessonNumber}课
+                      {pRes ? `（✓ ${pRes.score}分）` : '（待读）'}
+                    </button>
+                  );
+                })}
+              </div>
+
               {!t5Running ? (
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '12px 0 16px', flexWrap: 'wrap' }}>
                   <button id="daily-t5-start-btn" className="btn-primary" onClick={startT5}>
-                    <Mic size={16} /> {t5Result ? '再读一遍冲高分' : '开始今日朗读抽查'}
+                    <Mic size={16} /> {activeT5Result ? `重读本段（朗读 ${t5Idx + 1}）` : `开始朗读第 ${t5Idx + 1} 段`}
                   </button>
-                  {t5Result && (
-                    <span className="daily-big-score">本次得分：{t5Result.score} / 100 分</span>
+                  {activeT5Result && (
+                    <span className="daily-big-score">本段得分：{activeT5Result.score} / 100 分</span>
+                  )}
+                  {t5Score !== null && (
+                    <span className="daily-score-badge great" style={{ fontSize: 13, padding: '5px 12px' }}>
+                      🎉 全部 {task5List.length} 段均分：{t5Score} / 100 分
+                    </span>
                   )}
                 </div>
               ) : (
@@ -1732,7 +2025,7 @@ export default function DailyHomework({
 
                     const rendered = Array.from(s.text).map((ch, cIdx) => {
                       const isHz = /[\u4e00-\u9fff]/.test(ch);
-                      const py = hw.task5.complexPinyinMap[ch];
+                      const py = activeT5.complexPinyinMap[ch];
                       const inner = py ? (
                         <ruby className="complex-ruby">
                           {ch}
@@ -1832,28 +2125,28 @@ export default function DailyHomework({
                 })()}
               </div>
 
-              {t5Result && (
+              {activeT5Result && (
                 <div className="score-card" style={{ marginTop: 14 }}>
                   <div className="score-circle">
-                    <span className="score-num">{t5Result.score}</span>
+                    <span className="score-num">{activeT5Result.score}</span>
                     <span className="score-den">/ 100 分</span>
                   </div>
-                  <div>
+                  <div style={{ flex: 1 }}>
                     <h4 style={{ margin: '0 0 6px', fontFamily: 'var(--font-serif-cn)', fontSize: 18 }}>
-                      {t5Result.score >= 90
+                      {activeT5Result.score >= 90
                         ? '🏆 读得又准又流利！'
-                        : t5Result.score >= 75
+                        : activeT5Result.score >= 75
                           ? '🌟 很棒！再把标红的字巩固一下！'
                           : '🌱 继续加油，点红字听读音后再来一遍！'}
                     </h4>
                     <div className="score-metrics">
-                      <span className="metric-pill">读对：<strong style={{ color: '#165b36' }}>{t5Result.okCount}/{t5Result.totalChars}</strong></span>
-                      <span className="metric-pill">读错/漏读：<strong style={{ color: '#b42318' }}>{t5Result.errCount}</strong></span>
-                      <span className="metric-pill">用时：<strong>{t5Result.elapsed} 秒</strong></span>
+                      <span className="metric-pill">读对：<strong style={{ color: '#165b36' }}>{activeT5Result.okCount}/{activeT5Result.totalChars}</strong></span>
+                      <span className="metric-pill">读错/漏读：<strong style={{ color: '#b42318' }}>{activeT5Result.errCount}</strong></span>
+                      <span className="metric-pill">用时：<strong>{activeT5Result.elapsed} 秒</strong></span>
                     </div>
-                    {t5Result.missedChars.length > 0 && (
+                    {activeT5Result.missedChars.length > 0 && (
                       <div className="chip-row" style={{ marginTop: 8 }}>
-                        {t5Result.missedChars.map((ch) => (
+                        {activeT5Result.missedChars.map((ch) => (
                           <button
                             key={ch}
                             className="btn-secondary"
@@ -1863,6 +2156,17 @@ export default function DailyHomework({
                             <Volume2 size={12} /> {ch}
                           </button>
                         ))}
+                      </div>
+                    )}
+                    {t5Idx < task5List.length - 1 && (
+                      <div style={{ marginTop: 12 }}>
+                        <button
+                          id="daily-t5-next-passage-btn"
+                          className="btn-primary"
+                          onClick={() => handleSelectT5Passage(t5Idx + 1)}
+                        >
+                          进入下一段朗读（朗读 {t5Idx + 2}/{task5List.length}） <ArrowRight size={15} />
+                        </button>
                       </div>
                     )}
                   </div>
