@@ -35,7 +35,7 @@ import {
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v23';
+export const APP_VERSION = 'v24';
 
 function parseHashRoute() {
   try {

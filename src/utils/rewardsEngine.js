@@ -59,12 +59,12 @@ export const DEFAULT_GIFTS = [
     note: '实打实 $5.00 · 可直接领现金或存入心愿基金',
   },
   {
-    id: 'gift-7boba',
+    id: 'gift-5boba',
     emoji: '🧋',
-    title: '$7 奶茶 / 甜品基金',
-    cost: 700,
+    title: '$5 奶茶 / 甜品基金',
+    cost: 500,
     category: 'cash',
-    note: '$7.00 · 够买一杯真正的奶茶或喜欢的甜品',
+    note: '$5.00 · 500 积分即可兑换一杯喜欢的奶茶或甜品',
   },
   {
     id: 'gift-10dollar',
@@ -93,7 +93,7 @@ function isLegacyV22DefaultCatalog(gifts) {
 
 export function createDefaultRewardsState() {
   return {
-    catalogVersion: 2,
+    catalogVersion: 3,
     parentPin: DEFAULT_PARENT_PIN,
     pinnedGiftId: 'gift-10dollar',
     gifts: DEFAULT_GIFTS.map((g) => ({ ...g })),
@@ -106,20 +106,37 @@ export function normalizeRewardsState(raw) {
   const def = createDefaultRewardsState();
   if (!raw || typeof raw !== 'object') return def;
 
-  // Automatically upgrade untouched v22 defaults (stickers / $1.50 boba) to v23 honest cash + 10yo privileges
-  const shouldUpgradeGifts =
+  // Automatically upgrade untouched v22 defaults (stickers / $1.50 boba) to current defaults
+  const shouldUpgradeV22 =
     (!raw.catalogVersion || raw.catalogVersion < 2) && isLegacyV22DefaultCatalog(raw.gifts);
-  const gifts =
-    shouldUpgradeGifts || !Array.isArray(raw.gifts) || raw.gifts.length === 0
+  let gifts =
+    shouldUpgradeV22 || !Array.isArray(raw.gifts) || raw.gifts.length === 0
       ? def.gifts
       : raw.gifts;
 
-  const pinnedValid = gifts.some((g) => g.id === raw.pinnedGiftId);
+  // Automatically upgrade untouched v23 $7 boba card to $5 boba (500 pts)
+  if ((!raw.catalogVersion || raw.catalogVersion < 3) && Array.isArray(gifts)) {
+    gifts = gifts.map((g) =>
+      g.id === 'gift-7boba' && g.cost === 700
+        ? {
+            id: 'gift-5boba',
+            emoji: '🧋',
+            title: '$5 奶茶 / 甜品基金',
+            cost: 500,
+            category: 'cash',
+            note: '$5.00 · 500 积分即可兑换一杯喜欢的奶茶或甜品',
+          }
+        : g
+    );
+  }
+
+  const nextPinned = raw.pinnedGiftId === 'gift-7boba' ? 'gift-5boba' : raw.pinnedGiftId;
+  const pinnedValid = gifts.some((g) => g.id === nextPinned);
 
   return {
-    catalogVersion: 2,
+    catalogVersion: 3,
     parentPin: typeof raw.parentPin === 'string' && raw.parentPin.length >= 4 ? raw.parentPin : def.parentPin,
-    pinnedGiftId: pinnedValid ? raw.pinnedGiftId : def.pinnedGiftId,
+    pinnedGiftId: pinnedValid ? nextPinned : def.pinnedGiftId,
     gifts,
     redemptions: Array.isArray(raw.redemptions) ? raw.redemptions : [],
     manualAdjustments: Array.isArray(raw.manualAdjustments) ? raw.manualAdjustments : [],
