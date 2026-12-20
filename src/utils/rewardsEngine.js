@@ -67,9 +67,9 @@ export const DEFAULT_GIFTS = [
     id: 'gift-dinner',
     emoji: '🍽️',
     title: '决定一次周末晚餐菜单',
-    cost: 200,
+    cost: 100,
     category: 'privilege',
-    note: '家庭特权 · 当一次家庭点菜官',
+    note: '家庭特权 · 在家点菜做主（约 10 天 A）',
   },
   {
     id: 'gift-3cash',
@@ -151,7 +151,7 @@ function isUntouchedOldDefaultCatalog(gifts) {
 
 export function createDefaultRewardsState() {
   return {
-    catalogVersion: 4,
+    catalogVersion: 5,
     parentPin: DEFAULT_PARENT_PIN,
     pinnedGiftId: 'gift-10dollar',
     gifts: DEFAULT_GIFTS.map((g) => ({ ...g })),
@@ -167,16 +167,25 @@ export function normalizeRewardsState(raw) {
   // Automatically upgrade untouched v22/v23/v24 default catalogs to the new 100 pts = $3 scale
   const shouldUpgrade =
     (!raw.catalogVersion || raw.catalogVersion < 4) && isUntouchedOldDefaultCatalog(raw.gifts);
-  const gifts =
+  let gifts =
     shouldUpgrade || !Array.isArray(raw.gifts) || raw.gifts.length === 0
       ? def.gifts
       : raw.gifts;
+
+  // Automatically lower untouched v26 weekend dinner card from 200 pts to 100 pts
+  if ((!raw.catalogVersion || raw.catalogVersion < 5) && Array.isArray(gifts)) {
+    gifts = gifts.map((g) =>
+      g.id === 'gift-dinner' && g.cost === 200
+        ? { ...g, cost: 100, note: '家庭特权 · 在家点菜做主（约 10 天 A）' }
+        : g
+    );
+  }
 
   const nextPinned = raw.pinnedGiftId === 'gift-7boba' ? 'gift-5boba' : raw.pinnedGiftId;
   const pinnedValid = gifts.some((g) => g.id === nextPinned);
 
   return {
-    catalogVersion: 4,
+    catalogVersion: 5,
     parentPin: typeof raw.parentPin === 'string' && raw.parentPin.length >= 4 ? raw.parentPin : def.parentPin,
     pinnedGiftId: pinnedValid ? nextPinned : def.pinnedGiftId,
     gifts,
