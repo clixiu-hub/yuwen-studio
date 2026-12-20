@@ -53,12 +53,12 @@ export default function LessonIndex({
       {/* Course Home Hero */}
       <section className="index-hero" aria-label="课程总览">
         <div>
-          <span className="unit-tag">Bumble Bee Chinese Studio · 统编版语文三年级上册</span>
+          <span className="unit-tag">Bumblebee Chinese Studio · 统编版语文三年级上册</span>
           <h1 className="index-h1">小蜜蜂语文书屋 · 选一课开始吧！</h1>
           <p className="index-sub">
             每一课都配有生字卡片、真人朗读、实时绿红限时朗读打分、4 个词句小游戏，以及田字格手写与小练笔。
             {showEnglish &&
-              ' — Welcome to Bumble Bee Chinese Studio! Choose any lesson below to read, play, and write.'}
+              ' — Welcome to Bumblebee Chinese Studio! Choose any lesson below to read, play, and write.'}
           </p>
         </div>
 

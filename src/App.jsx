@@ -35,7 +35,7 @@ import {
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v24';
+export const APP_VERSION = 'v25';
 
 function parseHashRoute() {
   try {
@@ -647,7 +647,7 @@ export default function App() {
             </div>
             <div>
               <div className="brand-title">小蜜蜂语文书屋</div>
-              <div className="brand-sub">Bumble Bee Chinese Studio · 语文三年级上册 · {APP_VERSION}</div>
+              <div className="brand-sub">Bumblebee Chinese Studio · 语文三年级上册 · {APP_VERSION}</div>
             </div>
           </div>
 
