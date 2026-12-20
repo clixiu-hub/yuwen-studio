@@ -56,14 +56,6 @@ export const DEFAULT_GIFTS = [
     note: '家庭特权 · 约 5 天 A（不花钱的小奖励）',
   },
   {
-    id: 'gift-freetime',
-    emoji: '🎮',
-    title: '额外 30 分钟自由 / 娱乐时间',
-    cost: 100,
-    category: 'privilege',
-    note: '家庭特权 · 约 10 天 A（周末适用）',
-  },
-  {
     id: 'gift-dinner',
     emoji: '🍽️',
     title: '决定一次周末晚餐菜单',
@@ -151,7 +143,7 @@ function isUntouchedOldDefaultCatalog(gifts) {
 
 export function createDefaultRewardsState() {
   return {
-    catalogVersion: 5,
+    catalogVersion: 6,
     parentPin: DEFAULT_PARENT_PIN,
     pinnedGiftId: 'gift-10dollar',
     gifts: DEFAULT_GIFTS.map((g) => ({ ...g })),
@@ -164,7 +156,7 @@ export function normalizeRewardsState(raw) {
   const def = createDefaultRewardsState();
   if (!raw || typeof raw !== 'object') return def;
 
-  // Automatically upgrade untouched v22/v23/v24 default catalogs to the new 100 pts = $3 scale
+  // Automatically upgrade untouched v22/v23/v24 default catalogs to the current catalog
   const shouldUpgrade =
     (!raw.catalogVersion || raw.catalogVersion < 4) && isUntouchedOldDefaultCatalog(raw.gifts);
   let gifts =
@@ -181,11 +173,17 @@ export function normalizeRewardsState(raw) {
     );
   }
 
+  // Automatically remove untouched default extra free-time card in v28
+  if ((!raw.catalogVersion || raw.catalogVersion < 6) && Array.isArray(gifts)) {
+    const filtered = gifts.filter((g) => g.id !== 'gift-freetime');
+    if (filtered.length > 0) gifts = filtered;
+  }
+
   const nextPinned = raw.pinnedGiftId === 'gift-7boba' ? 'gift-5boba' : raw.pinnedGiftId;
   const pinnedValid = gifts.some((g) => g.id === nextPinned);
 
   return {
-    catalogVersion: 5,
+    catalogVersion: 6,
     parentPin: typeof raw.parentPin === 'string' && raw.parentPin.length >= 4 ? raw.parentPin : def.parentPin,
     pinnedGiftId: pinnedValid ? nextPinned : def.pinnedGiftId,
     gifts,
