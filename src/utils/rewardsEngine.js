@@ -53,7 +53,7 @@ export const DEFAULT_GIFTS = [
     title: '选一次家庭电影之夜',
     cost: 50,
     category: 'privilege',
-    note: '家庭特权 · 约 5 天 A（不花钱的小奖励）',
+    note: '家庭特权 · 选一部全家一起看的电影（约 5 天 A）',
   },
   {
     id: 'gift-dinner',
@@ -143,7 +143,7 @@ function isUntouchedOldDefaultCatalog(gifts) {
 
 export function createDefaultRewardsState() {
   return {
-    catalogVersion: 6,
+    catalogVersion: 7,
     parentPin: DEFAULT_PARENT_PIN,
     pinnedGiftId: 'gift-10dollar',
     gifts: DEFAULT_GIFTS.map((g) => ({ ...g })),
@@ -179,11 +179,20 @@ export function normalizeRewardsState(raw) {
     if (filtered.length > 0) gifts = filtered;
   }
 
+  // Clean up confusing wording on movie night card in v29
+  if ((!raw.catalogVersion || raw.catalogVersion < 7) && Array.isArray(gifts)) {
+    gifts = gifts.map((g) =>
+      g.id === 'gift-movie' && typeof g.note === 'string' && g.note.includes('不花钱')
+        ? { ...g, note: '家庭特权 · 选一部全家一起看的电影（约 5 天 A）' }
+        : g
+    );
+  }
+
   const nextPinned = raw.pinnedGiftId === 'gift-7boba' ? 'gift-5boba' : raw.pinnedGiftId;
   const pinnedValid = gifts.some((g) => g.id === nextPinned);
 
   return {
-    catalogVersion: 6,
+    catalogVersion: 7,
     parentPin: typeof raw.parentPin === 'string' && raw.parentPin.length >= 4 ? raw.parentPin : def.parentPin,
     pinnedGiftId: pinnedValid ? nextPinned : def.pinnedGiftId,
     gifts,
