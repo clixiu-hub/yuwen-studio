@@ -29,49 +29,71 @@ export const DEFAULT_GIFTS = [
   {
     id: 'gift-movie',
     emoji: '🎬',
-    title: '周五电影之夜 / +20分钟娱乐',
+    title: '选一次家庭电影之夜',
     cost: 50,
-    note: '约 5 天 A · 每周小开心',
+    category: 'privilege',
+    note: '家庭特权 · 约 5 天 A（不花钱的小奖励）',
   },
   {
-    id: 'gift-boba',
-    emoji: '🧋',
-    title: '自选奶茶 / 冰淇淋 / 甜点',
-    cost: 150,
-    note: '约 2–3 周 A · 甜蜜奖励',
+    id: 'gift-freetime',
+    emoji: '🎮',
+    title: '额外 30 分钟自由 / 娱乐时间',
+    cost: 100,
+    category: 'privilege',
+    note: '家庭特权 · 约 10 天 A（周末适用）',
   },
   {
-    id: 'gift-stationery',
-    emoji: '✨',
-    title: '可爱贴纸 / 文具小礼',
-    cost: 300,
-    note: '约 $3 价值 · 1 个月坚持',
+    id: 'gift-dinner',
+    emoji: '🍽️',
+    title: '决定一次周末晚餐菜单',
+    cost: 200,
+    category: 'privilege',
+    note: '家庭特权 · 当一次家庭小主厨/点菜官',
   },
   {
-    id: 'gift-5dollar',
-    emoji: '📚',
-    title: '$5 书店小书 / 手工材料',
+    id: 'gift-5cash',
+    emoji: '💵',
+    title: '$5 零花钱 / 现金',
     cost: 500,
-    note: '$5 价值 · 半程里程碑',
+    category: 'cash',
+    note: '实打实 $5.00 · 可直接领现金或存入心愿基金',
+  },
+  {
+    id: 'gift-7boba',
+    emoji: '🧋',
+    title: '$7 奶茶 / 甜品基金',
+    cost: 700,
+    category: 'cash',
+    note: '$7.00 · 够买一杯真正的奶茶或喜欢的甜品',
   },
   {
     id: 'gift-10dollar',
     emoji: '🎁',
-    title: '$10 心愿小礼物',
+    title: '$10 心愿零花钱 / 礼物基金',
     cost: 1000,
-    note: '$10 价值 · 100 天 A 达成',
+    category: 'cash',
+    note: '$10.00 · 100 天 A 达成，自由挑选心愿物品',
   },
   {
-    id: 'gift-25dollar',
-    emoji: '🌟',
-    title: '$25 梦想大礼物',
-    cost: 2500,
-    note: '$25 价值 · 超级攒积分目标',
+    id: 'gift-20fund',
+    emoji: '💳',
+    title: '$20 书店 / 游戏 / 购物基金',
+    cost: 2000,
+    category: 'cash',
+    note: '$20.00 · 大目标攒钱基金（书、礼卡、心愿单）',
   },
 ];
 
+function isLegacyV22DefaultCatalog(gifts) {
+  if (!Array.isArray(gifts) || gifts.length !== 6) return false;
+  const boba = gifts.find((g) => g.id === 'gift-boba');
+  const stationery = gifts.find((g) => g.id === 'gift-stationery');
+  return Boolean(boba && boba.cost === 150 && stationery && stationery.cost === 300);
+}
+
 export function createDefaultRewardsState() {
   return {
+    catalogVersion: 2,
     parentPin: DEFAULT_PARENT_PIN,
     pinnedGiftId: 'gift-10dollar',
     gifts: DEFAULT_GIFTS.map((g) => ({ ...g })),
@@ -83,10 +105,22 @@ export function createDefaultRewardsState() {
 export function normalizeRewardsState(raw) {
   const def = createDefaultRewardsState();
   if (!raw || typeof raw !== 'object') return def;
+
+  // Automatically upgrade untouched v22 defaults (stickers / $1.50 boba) to v23 honest cash + 10yo privileges
+  const shouldUpgradeGifts =
+    (!raw.catalogVersion || raw.catalogVersion < 2) && isLegacyV22DefaultCatalog(raw.gifts);
+  const gifts =
+    shouldUpgradeGifts || !Array.isArray(raw.gifts) || raw.gifts.length === 0
+      ? def.gifts
+      : raw.gifts;
+
+  const pinnedValid = gifts.some((g) => g.id === raw.pinnedGiftId);
+
   return {
+    catalogVersion: 2,
     parentPin: typeof raw.parentPin === 'string' && raw.parentPin.length >= 4 ? raw.parentPin : def.parentPin,
-    pinnedGiftId: raw.pinnedGiftId || def.pinnedGiftId,
-    gifts: Array.isArray(raw.gifts) && raw.gifts.length > 0 ? raw.gifts : def.gifts,
+    pinnedGiftId: pinnedValid ? raw.pinnedGiftId : def.pinnedGiftId,
+    gifts,
     redemptions: Array.isArray(raw.redemptions) ? raw.redemptions : [],
     manualAdjustments: Array.isArray(raw.manualAdjustments) ? raw.manualAdjustments : [],
   };

@@ -3933,3 +3933,68 @@ ruby.complex-ruby rt {
   border-radius: var(--radius-pill);
   padding: 4px 10px;
 }
+
+/* v23 Cash-Out Bank & Honest Dollar Pill styles */
+.rewards-balance-usd-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: #e1f4e8;
+  border: 1px solid rgba(43, 103, 81, 0.35);
+  color: #165b36;
+  font-size: 16px;
+  font-weight: 800;
+  font-family: var(--font-sans);
+  margin-left: 6px;
+}
+
+.rewards-cashout-card {
+  background: linear-gradient(135deg, #f3faf5 0%, #fffdf8 100%);
+  border: 1.5px solid rgba(43, 103, 81, 0.28);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.rewards-cashout-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rewards-usd-input-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.rewards-usd-prefix {
+  position: absolute;
+  left: 10px;
+  font-weight: 800;
+  color: var(--brand-green);
+  pointer-events: none;
+}
+
+.rewards-cashout-pts-hint {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.rewards-gift-usd.cash {
+  color: var(--brand-green);
+  font-weight: 700;
+}
+
+.rewards-gift-usd.privilege {
+  background: #f5efe0;
+  color: #7c4d08;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-weight: 600;
+}

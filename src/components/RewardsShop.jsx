@@ -52,6 +52,10 @@ export default function RewardsShop({
   const [bonusDelta, setBonusDelta] = useState('10');
   const [bonusReason, setBonusReason] = useState('');
 
+  // Custom dollar cash-out form (100 pts = $1.00)
+  const [customCashUsd, setCustomCashUsd] = useState('1.50');
+  const [customCashNote, setCustomCashNote] = useState('');
+
   // Parent change-PIN form
   const [nextPinInput, setNextPinInput] = useState('');
 
@@ -102,6 +106,36 @@ export default function RewardsShop({
       };
     });
     showTempToast(`🎉 已提交「${gift.title}」兑换申请！快请爸爸/妈妈在家长管理里确认吧！`);
+  };
+
+  const customCashPts = Math.round(Math.max(0, Number(customCashUsd) || 0) * POINTS_PER_DOLLAR);
+  const canCustomCashOut = customCashPts >= 50 && customCashPts <= summary.balance;
+
+  const handleRequestCustomCashOut = (e) => {
+    e.preventDefault();
+    if (!canCustomCashOut) return;
+    const usdLabel = `$${(customCashPts / POINTS_PER_DOLLAR).toFixed(2)}`;
+    const note = customCashNote.trim();
+    const title = note ? `${usdLabel} 零花钱提现（${note}）` : `${usdLabel} 零花钱现金提现`;
+    const req = {
+      id: `red-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      giftId: 'custom-cash',
+      title,
+      emoji: '💵',
+      cost: customCashPts,
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+      approvedAt: null,
+    };
+    onUpdateRewards((prev) => {
+      const curr = normalizeRewardsState(prev);
+      return {
+        ...curr,
+        redemptions: [req, ...curr.redemptions],
+      };
+    });
+    setCustomCashNote('');
+    showTempToast(`💵 已提交 ${usdLabel}（${customCashPts} 积分）零花钱提现申请，请爸爸/妈妈确认！`);
   };
 
   const handleUnlockParent = (e) => {
@@ -239,15 +273,17 @@ export default function RewardsShop({
               {showEnglish && <span>· Honey Points & Reward Shop</span>}
             </div>
             <h1 className="rewards-title">
-              当前可用积分：
+              当前余额：
               <span className="rewards-balance-num" id="rewards-balance-value">
                 {summary.balance}
               </span>
-              <span className="rewards-balance-unit">分</span>
+              <span className="rewards-balance-unit">积分</span>
+              <span className="rewards-balance-usd-pill" id="rewards-balance-usd">
+                = ${summary.dollarEquivalent} 零花钱
+              </span>
             </h1>
             <p className="rewards-subtitle">
-              100 积分 = $1（1,000 积分 = $10 礼物）· 当前积分约值{' '}
-              <strong>${summary.dollarEquivalent}</strong> · 每日小作业全部 5 项完成后按 A–F 评级得积分（满分 A+ 享 +5 额外奖励！）
+              100 积分 = $1.00（1 分 = 1 美分）· 每日小作业全部 5 项完成后按 A–F 评级得积分（A = 10 分 / $0.10，满分 A+ = 15 分 / $0.15）
             </p>
           </div>
           <div className="rewards-hero-cta">
@@ -380,10 +416,70 @@ export default function RewardsShop({
             </div>
           )}
 
+          {/* Custom Cash-Out Mini Bank Card */}
+          <form className="rewards-cashout-card" onSubmit={handleRequestCustomCashOut}>
+            <div className="rewards-cashout-head">
+              <div>
+                <h3 className="rewards-section-h2" style={{ marginBottom: 2 }}>
+                  💵 随时按金额提现零花钱（100 积分 = $1.00）
+                </h3>
+                <p className="rewards-section-desc" style={{ marginBottom: 0 }}>
+                  满 50 积分（$0.50）即可按实际金额提现，比如把 150 积分（$1.50）存进自己的零花钱罐或用来贴补买喜欢的东西。
+                </p>
+              </div>
+              {summary.balance >= 50 && (
+                <button
+                  type="button"
+                  className="pill-toggle"
+                  onClick={() => setCustomCashUsd((summary.balance / POINTS_PER_DOLLAR).toFixed(2))}
+                >
+                  全部提现 (${summary.dollarEquivalent})
+                </button>
+              )}
+            </div>
+            <div className="rewards-form-row" style={{ marginTop: 10 }}>
+              <div className="rewards-usd-input-wrap">
+                <span className="rewards-usd-prefix">$</span>
+                <input
+                  id="custom-cashout-usd"
+                  type="number"
+                  min="0.50"
+                  step="0.50"
+                  className="rewards-input"
+                  style={{ width: 96, paddingLeft: 22 }}
+                  value={customCashUsd}
+                  onChange={(e) => setCustomCashUsd(e.target.value)}
+                  aria-label="提现美元金额"
+                />
+              </div>
+              <span className="rewards-cashout-pts-hint">
+                = <strong>{customCashPts}</strong> 积分
+              </span>
+              <input
+                id="custom-cashout-note"
+                type="text"
+                className="rewards-input"
+                style={{ flex: 1, minWidth: 160 }}
+                value={customCashNote}
+                onChange={(e) => setCustomCashNote(e.target.value)}
+                placeholder="用途备注（可选，如：攒钱买书 / 零花钱）"
+              />
+              <button
+                id="custom-cashout-submit"
+                type="submit"
+                className={canCustomCashOut ? 'btn-primary' : 'btn-secondary'}
+                disabled={!canCustomCashOut}
+              >
+                💵 申请提现
+              </button>
+            </div>
+          </form>
+
           <div className="rewards-gift-grid">
             {state.gifts.map((gift) => {
               const canAfford = summary.balance >= gift.cost;
               const isPinned = pinnedGift?.id === gift.id;
+              const isPrivilege = gift.category === 'privilege';
               const pct = Math.min(100, Math.round((summary.balance / Math.max(1, gift.cost)) * 100));
               const diff = Math.max(0, gift.cost - summary.balance);
 
@@ -415,8 +511,10 @@ export default function RewardsShop({
 
                   <div className="rewards-gift-cost-row">
                     <span className="rewards-gift-cost">🍯 {gift.cost} 积分</span>
-                    <span className="rewards-gift-usd">
-                      ≈ ${(gift.cost / POINTS_PER_DOLLAR).toFixed(2)}
+                    <span className={`rewards-gift-usd ${isPrivilege ? 'privilege' : 'cash'}`}>
+                      {isPrivilege
+                        ? '家庭特权'
+                        : `$${(gift.cost / POINTS_PER_DOLLAR).toFixed(2)} 现金/基金`}
                     </span>
                   </div>
 
