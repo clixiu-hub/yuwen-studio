@@ -27,15 +27,20 @@ import {
   pickBestAlternative,
 } from '../utils/readingAlign';
 import { buildReadingMissedEntries, getCharPinyin } from '../utils/autoNotebook';
-import { gradeDailyScore, inspectRecordScores } from '../utils/rewardsEngine';
+import {
+  gradeDailyScore,
+  inspectRecordScores,
+  computeWeightedDailyScore,
+  TASK_WEIGHTS,
+} from '../utils/rewardsEngine';
 import FreehandDictationPad from './FreehandDictationPad';
 
 const TASK_META = [
-  { id: 't1', num: '1', short: '认字', title: '认字听音关', desc: '10 字拼音组词（含生词本）' },
-  { id: 't2', num: '2', short: '词义', title: '词义小测验', desc: '多课重点词解释（最多 8 题）' },
-  { id: 't3', num: '3', short: '闯关', title: '趣味小游戏', desc: '辨字形与品读妙句（最多 8 题）' },
-  { id: 't4', num: '4', short: '听写', title: '整字听写', desc: '10 字整字默写完后统一批改' },
-  { id: 't5', num: '5', short: '朗读', title: '限时朗读抽查', desc: '3 段课文/古诗红绿打分' },
+  { id: 't1', num: '1', short: '认字', weight: TASK_WEIGHTS.t1, title: '认字听音关', desc: '10 字拼音组词（含生词本）' },
+  { id: 't2', num: '2', short: '词义', weight: TASK_WEIGHTS.t2, title: '词义小测验', desc: '多课重点词解释（最多 8 题）' },
+  { id: 't3', num: '3', short: '闯关', weight: TASK_WEIGHTS.t3, title: '趣味小游戏', desc: '辨字形与品读妙句（最多 8 题）' },
+  { id: 't4', num: '4', short: '听写', weight: TASK_WEIGHTS.t4, title: '整字听写', desc: '10 字整字默写完后统一批改' },
+  { id: 't5', num: '5', short: '朗读', weight: TASK_WEIGHTS.t5, title: '限时朗读抽查', desc: '3 段课文/古诗红绿打分' },
 ];
 
 function formatClock(sec) {
@@ -770,10 +775,7 @@ export default function DailyHomework({
 
   const completedTaskValues = Object.values(taskScores).filter((v) => v !== null);
   const completedCount = completedTaskValues.length;
-  const overallScore =
-    completedCount > 0
-      ? Math.round(completedTaskValues.reduce((a, b) => a + b, 0) / completedCount)
-      : null;
+  const overallScore = computeWeightedDailyScore(taskScores);
 
   const buildTodayRecord = useCallback(() => {
     const now = new Date();
@@ -1265,7 +1267,9 @@ export default function DailyHomework({
                   }}
                 >
                   <div className="daily-task-pill-top">
-                    <span className="daily-task-num">任务 {m.num}</span>
+                    <span className="daily-task-num">
+                      任务 {m.num} · 占 {m.weight}%
+                    </span>
                     <span className={`daily-score-badge ${scoreColorClass(sc)}`}>
                       {sc !== null ? `${sc} 分` : partial || '待完成'}
                     </span>
@@ -1284,8 +1288,8 @@ export default function DailyHomework({
                 今日进度：<strong style={{ color: 'var(--brand-green)' }}>{completedCount} / 5</strong> 项已完成
               </span>
               {overallScore !== null && (
-                <span className="daily-overall-pill">
-                  <Trophy size={14} /> 当前均分：<strong>{overallScore} / 100</strong>
+                <span className="daily-overall-pill" title="听写占30% · 朗读占25% · 认字/词义/闯关各占15%">
+                  <Trophy size={14} /> 加权综合分：<strong>{overallScore} / 100</strong>
                 </span>
               )}
               {(() => {
@@ -2284,8 +2288,8 @@ export default function DailyHomework({
                           >
                             {allFiveDone ? `${graded.grade} · 🍯 +${graded.total} 分` : '未完成 · 0 分'}
                           </span>
-                          <span className={`daily-score-badge large ${scoreColorClass(rec.overallScore)}`}>
-                            均分 {rec.overallScore} / 100
+                          <span className={`daily-score-badge large ${scoreColorClass(avg ?? rec.overallScore)}`}>
+                            综合 {avg ?? rec.overallScore} / 100
                           </span>
                           <button
                             className="btn-icon"

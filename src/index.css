@@ -3998,3 +3998,47 @@ ruby.complex-ruby rt {
   border-radius: 99px;
   font-weight: 600;
 }
+
+/* v26 $3-increment stepper & 5-section weight strip */
+.rewards-stepper-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #fffdf8;
+  border: 1px solid var(--border-medium);
+  border-radius: 10px;
+  padding: 3px 6px;
+}
+
+.rewards-stepper-val {
+  min-width: 48px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--brand-green);
+}
+
+.rewards-weight-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.rewards-weight-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-card-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.rewards-weight-chip.highlight {
+  background: #e6f4ec;
+  border-color: rgba(43, 103, 81, 0.35);
+  color: #165b36;
+}

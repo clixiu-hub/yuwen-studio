@@ -30,12 +30,13 @@ import {
 import {
   computeRewardsSummary,
   normalizeRewardsState,
+  computeWeightedDailyScore,
 } from './utils/rewardsEngine';
 
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v25';
+export const APP_VERSION = 'v26';
 
 function parseHashRoute() {
   try {
@@ -119,10 +120,7 @@ function dedupeDailyRecords(records) {
       }
       const doneVals = Object.values(mergedScores).filter((v) => v !== null && v !== undefined);
       const completedCount = doneVals.length;
-      const overallScore =
-        completedCount > 0
-          ? Math.round(doneVals.reduce((a, b) => a + b, 0) / completedCount)
-          : rec.overallScore;
+      const overallScore = computeWeightedDailyScore(mergedScores) ?? rec.overallScore;
       byKey.set(key, {
         ...prev,
         ...rec,
@@ -319,10 +317,7 @@ export default function App() {
 
       const doneVals = Object.values(mergedScores).filter((v) => v !== null && v !== undefined);
       const mergedCompletedCount = doneVals.length;
-      const mergedOverallScore =
-        mergedCompletedCount > 0
-          ? Math.round(doneVals.reduce((a, b) => a + b, 0) / mergedCompletedCount)
-          : record.overallScore;
+      const mergedOverallScore = computeWeightedDailyScore(mergedScores) ?? record.overallScore;
 
       const mergedRecord = {
         ...record,

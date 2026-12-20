@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import {
   GRADE_SCALE_ROWS,
-  POINTS_PER_DOLLAR,
+  POINTS_PER_CASH_STEP,
+  DOLLARS_PER_CASH_STEP,
+  pointsToDollars,
   computeRewardsSummary,
   normalizeRewardsState,
 } from '../utils/rewardsEngine';
@@ -45,15 +47,15 @@ export default function RewardsShop({
   // Parent add-gift form
   const [newGiftEmoji, setNewGiftEmoji] = useState('🎁');
   const [newGiftTitle, setNewGiftTitle] = useState('');
-  const [newGiftCost, setNewGiftCost] = useState('200');
+  const [newGiftCost, setNewGiftCost] = useState('170');
   const [newGiftNote, setNewGiftNote] = useState('');
 
   // Parent manual bonus form
   const [bonusDelta, setBonusDelta] = useState('10');
   const [bonusReason, setBonusReason] = useState('');
 
-  // Custom dollar cash-out form (100 pts = $1.00)
-  const [customCashUsd, setCustomCashUsd] = useState('1.50');
+  // Custom dollar cash-out in strict $3 increments (100 pts = $3.00)
+  const [cashOutSteps, setCashOutSteps] = useState(1); // 1 step = $3 = 100 pts
   const [customCashNote, setCustomCashNote] = useState('');
 
   // Parent change-PIN form
@@ -108,13 +110,15 @@ export default function RewardsShop({
     showTempToast(`🎉 已提交「${gift.title}」兑换申请！快请爸爸/妈妈在家长管理里确认吧！`);
   };
 
-  const customCashPts = Math.round(Math.max(0, Number(customCashUsd) || 0) * POINTS_PER_DOLLAR);
-  const canCustomCashOut = customCashPts >= 50 && customCashPts <= summary.balance;
+  const cleanSteps = Math.max(1, Math.round(Number(cashOutSteps) || 1));
+  const customCashUsd = cleanSteps * DOLLARS_PER_CASH_STEP;
+  const customCashPts = cleanSteps * POINTS_PER_CASH_STEP;
+  const canCustomCashOut = customCashPts <= summary.balance;
 
   const handleRequestCustomCashOut = (e) => {
     e.preventDefault();
     if (!canCustomCashOut) return;
-    const usdLabel = `$${(customCashPts / POINTS_PER_DOLLAR).toFixed(2)}`;
+    const usdLabel = `$${customCashUsd}`;
     const note = customCashNote.trim();
     const title = note ? `${usdLabel} 零花钱提现（${note}）` : `${usdLabel} 零花钱现金提现`;
     const req = {
@@ -135,6 +139,7 @@ export default function RewardsShop({
       };
     });
     setCustomCashNote('');
+    setCashOutSteps(1);
     showTempToast(`💵 已提交 ${usdLabel}（${customCashPts} 积分）零花钱提现申请，请爸爸/妈妈确认！`);
   };
 
@@ -185,9 +190,10 @@ export default function RewardsShop({
       emoji: (newGiftEmoji || '🎁').trim().slice(0, 4),
       title,
       cost,
+      category: 'cash',
       note:
         newGiftNote.trim() ||
-        `约 $${(cost / POINTS_PER_DOLLAR).toFixed(2)} 价值 · 约 ${Math.ceil(cost / 10)} 天 A`,
+        `约 $${pointsToDollars(cost).toFixed(2)} 价值 · 约 ${Math.ceil(cost / 10)} 天 A`,
     };
     onUpdateRewards((prev) => {
       const curr = normalizeRewardsState(prev);
@@ -283,7 +289,7 @@ export default function RewardsShop({
               </span>
             </h1>
             <p className="rewards-subtitle">
-              100 积分 = $1.00（1 分 = 1 美分）· 每日小作业全部 5 项完成后按 A–F 评级得积分（A = 10 分 / $0.10，满分 A+ = 15 分 / $0.15）
+              100 积分 = $3.00（每次按 $3 递增提现）· 每日小作业全部 5 项完成后按加权分 A–F 评级：A = 10 分（$0.30/天，全年约 $100+），满分 A+ = 15 分（$0.45/天，全年约 $150+）
             </p>
           </div>
           <div className="rewards-hero-cta">
@@ -416,41 +422,68 @@ export default function RewardsShop({
             </div>
           )}
 
-          {/* Custom Cash-Out Mini Bank Card */}
+          {/* Custom Cash-Out Mini Bank Card ($3 increments: 100 pts = $3) */}
           <form className="rewards-cashout-card" onSubmit={handleRequestCustomCashOut}>
             <div className="rewards-cashout-head">
               <div>
                 <h3 className="rewards-section-h2" style={{ marginBottom: 2 }}>
-                  💵 随时按金额提现零花钱（100 积分 = $1.00）
+                  💵 按 $3 递增提现零花钱（100 积分 = $3）
                 </h3>
                 <p className="rewards-section-desc" style={{ marginBottom: 0 }}>
-                  满 50 积分（$0.50）即可按实际金额提现，比如把 150 积分（$1.50）存进自己的零花钱罐或用来贴补买喜欢的东西。
+                  每满 100 积分即可提现 $3（$3 / $6 / $9 / $12…），直接存进自己的零花钱罐或用来贴补买喜欢的东西。
                 </p>
               </div>
-              {summary.balance >= 50 && (
+              {summary.maxCashOutSteps >= 1 && (
                 <button
                   type="button"
+                  id="custom-cashout-max-btn"
                   className="pill-toggle"
-                  onClick={() => setCustomCashUsd((summary.balance / POINTS_PER_DOLLAR).toFixed(2))}
+                  onClick={() => setCashOutSteps(summary.maxCashOutSteps)}
                 >
-                  全部提现 (${summary.dollarEquivalent})
+                  最大可提 (${summary.maxCashOutDollars})
                 </button>
               )}
             </div>
-            <div className="rewards-form-row" style={{ marginTop: 10 }}>
-              <div className="rewards-usd-input-wrap">
-                <span className="rewards-usd-prefix">$</span>
-                <input
-                  id="custom-cashout-usd"
-                  type="number"
-                  min="0.50"
-                  step="0.50"
-                  className="rewards-input"
-                  style={{ width: 96, paddingLeft: 22 }}
-                  value={customCashUsd}
-                  onChange={(e) => setCustomCashUsd(e.target.value)}
-                  aria-label="提现美元金额"
-                />
+            <div className="rewards-quick-chips" style={{ marginTop: 10, marginBottom: 8 }}>
+              {[1, 2, 3, 5].map((st) => {
+                const usd = st * DOLLARS_PER_CASH_STEP;
+                const pts = st * POINTS_PER_CASH_STEP;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`pill-toggle ${cleanSteps === st ? 'active' : ''}`}
+                    onClick={() => setCashOutSteps(st)}
+                  >
+                    ${usd}（{pts} 分）
+                  </button>
+                );
+              })}
+            </div>
+            <div className="rewards-form-row">
+              <div className="rewards-stepper-wrap">
+                <button
+                  type="button"
+                  id="custom-cashout-dec"
+                  className="btn-secondary"
+                  style={{ padding: '6px 10px', fontSize: 13 }}
+                  disabled={cleanSteps <= 1}
+                  onClick={() => setCashOutSteps((s) => Math.max(1, s - 1))}
+                >
+                  − $3
+                </button>
+                <span className="rewards-stepper-val" id="custom-cashout-usd-display">
+                  ${customCashUsd}
+                </span>
+                <button
+                  type="button"
+                  id="custom-cashout-inc"
+                  className="btn-secondary"
+                  style={{ padding: '6px 10px', fontSize: 13 }}
+                  onClick={() => setCashOutSteps((s) => s + 1)}
+                >
+                  + $3
+                </button>
               </div>
               <span className="rewards-cashout-pts-hint">
                 = <strong>{customCashPts}</strong> 积分
@@ -462,7 +495,7 @@ export default function RewardsShop({
                 style={{ flex: 1, minWidth: 160 }}
                 value={customCashNote}
                 onChange={(e) => setCustomCashNote(e.target.value)}
-                placeholder="用途备注（可选，如：攒钱买书 / 零花钱）"
+                placeholder="用途备注（可选，如：存入零花钱罐 / 买书）"
               />
               <button
                 id="custom-cashout-submit"
@@ -470,7 +503,7 @@ export default function RewardsShop({
                 className={canCustomCashOut ? 'btn-primary' : 'btn-secondary'}
                 disabled={!canCustomCashOut}
               >
-                💵 申请提现
+                {canCustomCashOut ? `💵 申请提现 $${customCashUsd}` : `还差 ${customCashPts - summary.balance} 分`}
               </button>
             </div>
           </form>
@@ -482,6 +515,10 @@ export default function RewardsShop({
               const isPrivilege = gift.category === 'privilege';
               const pct = Math.min(100, Math.round((summary.balance / Math.max(1, gift.cost)) * 100));
               const diff = Math.max(0, gift.cost - summary.balance);
+              const usdText =
+                gift.usdValue !== undefined
+                  ? `$${Number(gift.usdValue).toFixed(2)}`
+                  : `$${pointsToDollars(gift.cost).toFixed(2)}`;
 
               return (
                 <div
@@ -512,9 +549,7 @@ export default function RewardsShop({
                   <div className="rewards-gift-cost-row">
                     <span className="rewards-gift-cost">🍯 {gift.cost} 积分</span>
                     <span className={`rewards-gift-usd ${isPrivilege ? 'privilege' : 'cash'}`}>
-                      {isPrivilege
-                        ? '家庭特权'
-                        : `$${(gift.cost / POINTS_PER_DOLLAR).toFixed(2)} 现金/基金`}
+                      {isPrivilege ? '家庭特权' : `${usdText} 现金/基金`}
                     </span>
                   </div>
 
@@ -542,12 +577,19 @@ export default function RewardsShop({
         <div className="rewards-panel">
           <div className="rewards-rules-card">
             <h2 className="rewards-section-h2">
-              <Award size={18} color="var(--brand-green)" /> 每日作业 A–F 积分规则
+              <Award size={18} color="var(--brand-green)" /> 每日作业加权评分 & A–F 积分规则
             </h2>
             <p className="rewards-section-desc">
-              每天完整做完<strong>每日小作业全部 5 项</strong>后，按当日 5 项平均分评级发放蜂蜜积分；
-              <strong>同一天只计最高一次成绩</strong>（重做提分会自动补差额，不会重复刷分）。未完成作业或 60 分以下记 0 分。
+              每天完整做完<strong>每日小作业全部 5 项</strong>后，按加权综合分评级发放蜂蜜积分（<strong>100 积分 = $3</strong>）；
+              <strong>同一天只计最高一次成绩</strong>（点「换一套新题」提分会自动补差额，不会重复刷分）。未完成作业或 60 分以下记 0 分。
             </p>
+            <div className="rewards-weight-strip">
+              <span className="rewards-weight-chip highlight">✍️ 整字听写 <strong>30%</strong></span>
+              <span className="rewards-weight-chip highlight">🎙️ 限时朗读 <strong>25%</strong></span>
+              <span className="rewards-weight-chip">🔤 认字听音 <strong>15%</strong></span>
+              <span className="rewards-weight-chip">📖 词义小测 <strong>15%</strong></span>
+              <span className="rewards-weight-chip">🎮 趣味闯关 <strong>15%</strong></span>
+            </div>
             <div className="rewards-grade-grid">
               {GRADE_SCALE_ROWS.map((row) => (
                 <div key={row.grade} className={`rewards-grade-tile tone-${row.tone}`}>
