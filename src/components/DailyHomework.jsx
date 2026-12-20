@@ -27,6 +27,7 @@ import {
   pickBestAlternative,
 } from '../utils/readingAlign';
 import { buildReadingMissedEntries, getCharPinyin } from '../utils/autoNotebook';
+import { gradeDailyScore, inspectRecordScores } from '../utils/rewardsEngine';
 import FreehandDictationPad from './FreehandDictationPad';
 
 const TASK_META = [
@@ -215,6 +216,7 @@ export default function DailyHomework({
   onDeleteDailyRecord,
   onAutoSaveWords,
   onBackToIndex,
+  onOpenRewards,
 }) {
   const todayKey = getTodayKey();
   const initialBoot = useMemo(
@@ -1286,6 +1288,23 @@ export default function DailyHomework({
                   <Trophy size={14} /> 当前均分：<strong>{overallScore} / 100</strong>
                 </span>
               )}
+              {(() => {
+                const todayGrade = gradeDailyScore(overallScore, completedCount === 5);
+                return completedCount === 5 ? (
+                  <span
+                    className={`rewards-inline-grade tone-${todayGrade.tone}`}
+                    title={todayGrade.labelZh}
+                  >
+                    🍯 今日评级 <strong>{todayGrade.grade}</strong> ·{' '}
+                    <strong>{todayGrade.total > 0 ? `+${todayGrade.total} 积分` : '0 积分'}</strong>
+                    {todayGrade.bonus > 0 ? '（含满分 +5 奖励！）' : ''}
+                  </span>
+                ) : (
+                  <span className="rewards-inline-hint">
+                    🍯 完成全部 5 项按 A–F 赢积分（A=10分，满分 A+=15分，&lt;60分/未完成=0分）
+                  </span>
+                );
+              })()}
               {savedToast && (
                 <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--brand-green)' }}>
                   {savedToast}
@@ -1294,6 +1313,16 @@ export default function DailyHomework({
             </div>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {onOpenRewards && (
+                <button
+                  id="daily-open-rewards-btn"
+                  className="btn-secondary"
+                  style={{ padding: '7px 12px', fontSize: 12.5 }}
+                  onClick={onOpenRewards}
+                >
+                  🎁 礼物兑换屋
+                </button>
+              )}
               <button
                 id="daily-save-record-btn"
                 className={completedCount === 5 ? 'btn-primary' : 'btn-secondary'}
@@ -1301,7 +1330,7 @@ export default function DailyHomework({
                 onClick={handleSaveTodayRecord}
               >
                 <CheckCircle2 size={15} />
-                {completedCount === 5 ? '🎉 提交并保存今日满分打卡' : '保存当前已完成成绩'}
+                {completedCount === 5 ? '🎉 提交并保存今日打卡' : '保存当前已完成成绩'}
               </button>
             </div>
           </div>
@@ -2221,11 +2250,9 @@ export default function DailyHomework({
             ) : (
               <div className="record-cards-list">
                 {dailyRecords.map((rec) => {
-                  const doneNum =
-                    rec.completedCount ??
-                    TASK_IDS.filter(
-                      (k) => rec.scores?.[k] !== null && rec.scores?.[k] !== undefined
-                    ).length;
+                  const { doneCount, allFiveDone, avg } = inspectRecordScores(rec);
+                  const doneNum = rec.completedCount ?? doneCount;
+                  const graded = gradeDailyScore(avg ?? rec.overallScore, allFiveDone);
                   const canResume = rec.dateKey === todayKey && doneNum < 5;
                   return (
                     <article key={rec.id} className="record-card">
@@ -2251,6 +2278,12 @@ export default function DailyHomework({
                               ▶ 继续完成
                             </button>
                           )}
+                          <span
+                            className={`rewards-inline-grade tone-${graded.tone}`}
+                            title={graded.labelZh}
+                          >
+                            {allFiveDone ? `${graded.grade} · 🍯 +${graded.total} 分` : '未完成 · 0 分'}
+                          </span>
                           <span className={`daily-score-badge large ${scoreColorClass(rec.overallScore)}`}>
                             均分 {rec.overallScore} / 100
                           </span>

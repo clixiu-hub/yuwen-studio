@@ -15,6 +15,7 @@ import {
 import { LESSONS_BY_ID, READY_LESSON_IDS } from './data/lessonsIndex';
 import LessonIndex from './components/LessonIndex';
 import DailyHomework from './components/DailyHomework';
+import RewardsShop from './components/RewardsShop';
 import WarmupStage from './components/WarmupStage';
 import ReaderStage from './components/ReaderStage';
 import ChallengeStage from './components/ChallengeStage';
@@ -26,17 +27,24 @@ import {
   isLessonCompleted,
   isLessonAutoCompleted,
 } from './utils/dailyHomeworkGen';
+import {
+  computeRewardsSummary,
+  normalizeRewardsState,
+} from './utils/rewardsEngine';
 
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v21';
+export const APP_VERSION = 'v22';
 
 function parseHashRoute() {
   try {
     const hash = (window.location.hash || '').replace(/^#/, '');
     if (hash === 'daily') {
       return { view: 'daily', lessonId: null };
+    }
+    if (hash === 'rewards') {
+      return { view: 'rewards', lessonId: null };
     }
     if (hash.startsWith('lesson-')) {
       const lid = hash.slice('lesson-'.length);
@@ -55,9 +63,11 @@ function setHashRoute(view, lessonId = null) {
     const targetHash =
       view === 'daily'
         ? '#daily'
-        : view === 'lesson' && lessonId
-          ? `#lesson-${lessonId}`
-          : '';
+        : view === 'rewards'
+          ? '#rewards'
+          : view === 'lesson' && lessonId
+            ? `#lesson-${lessonId}`
+            : '';
     const nextUrl = `${window.location.pathname}${window.location.search}${targetHash}`;
     window.history.replaceState(null, '', nextUrl);
   } catch {
@@ -196,6 +206,7 @@ export default function App() {
   const [progressByLesson, setProgressByLesson] = useState(initial.progressByLesson || {});
   const [dailyRecords, setDailyRecords] = useState(initial.dailyRecords || []);
   const [dailyDraft, setDailyDraft] = useState(initial.dailyDraft || null);
+  const [rewardsState, setRewardsState] = useState(() => normalizeRewardsState(initial.rewards));
 
   useEffect(() => {
     const onHashChange = () => {
@@ -217,12 +228,13 @@ export default function App() {
           progressByLesson,
           dailyRecords,
           dailyDraft,
+          rewards: rewardsState,
         })
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [showEnglish, savedWords, progressByLesson, dailyRecords, dailyDraft]);
+  }, [showEnglish, savedWords, progressByLesson, dailyRecords, dailyDraft, rewardsState]);
 
   const activeLesson =
     activeView === 'lesson' && activeLessonId ? LESSONS_BY_ID[activeLessonId] : null;
@@ -258,6 +270,13 @@ export default function App() {
     stopSpeaking();
     setActiveView('daily');
     setHashRoute('daily');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenRewards = useCallback(() => {
+    stopSpeaking();
+    setActiveView('rewards');
+    setHashRoute('rewards');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -557,6 +576,7 @@ export default function App() {
       return Math.max(maxDone, r?.completedCount ?? scoreDone, scoreDone);
     }, 0);
   const todayRemainingTasks = Math.max(0, 5 - todayCompletedTasks);
+  const rewardsSummary = computeRewardsSummary(dailyRecords, rewardsState);
 
   const activeLessonAutoCompleted = activeLesson
     ? isLessonAutoCompleted(activeLesson, lessonProgress)
@@ -664,6 +684,21 @@ export default function App() {
             </button>
 
             <button
+              id="open-rewards-btn"
+              className={`pill-toggle header-honey-btn ${activeView === 'rewards' ? 'active' : ''}`}
+              onClick={handleOpenRewards}
+              title={`当前可用蜂蜜积分 ${rewardsSummary.balance} 分（约 $${rewardsSummary.dollarEquivalent}）· 点击进入礼物兑换屋`}
+            >
+              <span aria-hidden="true">🍯</span>
+              <span>{rewardsSummary.balance} 积分</span>
+              {rewardsSummary.pendingCount > 0 && (
+                <span className="count-badge" title={`${rewardsSummary.pendingCount} 件礼物待家长确认`}>
+                  {rewardsSummary.pendingCount}
+                </span>
+              )}
+            </button>
+
+            <button
               id="bilingual-toggle"
               className={`pill-toggle ${showEnglish ? 'active' : ''}`}
               onClick={() => setShowEnglish((v) => !v)}
@@ -709,6 +744,15 @@ export default function App() {
             onDeleteDailyRecord={handleDeleteDailyRecord}
             onAutoSaveWords={handleAutoSaveWords}
             onBackToIndex={handleGoHome}
+            onOpenRewards={handleOpenRewards}
+          />
+        ) : activeView === 'rewards' ? (
+          <RewardsShop
+            showEnglish={showEnglish}
+            dailyRecords={dailyRecords}
+            rewardsState={rewardsState}
+            onUpdateRewards={setRewardsState}
+            onOpenDaily={handleOpenDaily}
           />
         ) : (
           <>
