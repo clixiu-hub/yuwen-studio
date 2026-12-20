@@ -1,17 +1,24 @@
 /**
- * Whole-character freehand Hanzi comparison engine (Directional HOG + Oriented Chamfer).
- * Compares a user's completed freehand drawing (array of stroke polylines)
- * against MakeMeAHanzi reference stroke medians (ALL_HANZI_DATA[char]).
+ * Whole-character freehand Hanzi comparison engine (Tilt-, Position-, & Recognition-Aware).
  *
- * Uses 4 directional channels (Horizontal, Slash /, Vertical, Backslash \)
- * across both oriented pixel-distance matching and a 4x4x4 (64-dim) spatial-directional
- * fingerprint—so natural kid handwriting scores 80-100 while different characters,
- * missing radicals, or scribbles are reliably rejected!
+ * Designed specifically for kids writing with a mouse, finger, or Apple Pencil:
+ *  - Position & size invariant: writing small or in the lower-bottom corner grades
+ *    identically to writing centered in the box.
+ *  - Tilt invariant: automatically checks -20°, -10°, 0°, +10°, +20° rotations and
+ *    takes the best match, so naturally slanted handwriting passes smoothly.
+ *  - Proportion & stroke-merge forgiving: uses soft aspect normalization, bilinear
+ *    4x4x4 (64-dim) directional HOG features, and generous stroke-count tolerance.
+ *  - True character discrimination: compares the drawing against all 250 Grade 3
+ *    characters (1-vs-all cosine ranking) so messy/tilted writing of the RIGHT
+ *    character passes easily, while writing a DIFFERENT character is reliably caught!
  */
 
 const GRID_SIZE = 64;
 const NORM_PAD = 6;
 const NORM_SPAN = GRID_SIZE - NORM_PAD * 2; // 52px active box
+const TILT_ANGLES_DEG = [-24, -14, -6, 0, 6, 14, 24];
+const HOG_CELLS = 5;
+const HOG_DIM = HOG_CELLS * HOG_CELLS * 4; // 100-dim bilinear spatial-directional vector
 
 /**
  * MakeMeAHanzi medians live in a 1024x1024 box with Y pointing UP (y_top ≈ 900, y_bottom ≈ -124).
@@ -24,10 +31,32 @@ export function getRefMediansScreen(charData) {
   );
 }
 
-/**
- * Resample a polyline into evenly spaced points with local tangent angle in [0, PI).
- * Returns array of { x, y, ang, bin } where bin in {0: H, 1: \, 2: V, 3: /}.
- */
+function rotateStrokes(strokes, angleRad) {
+  if (Math.abs(angleRad) < 1e-6) return strokes;
+  let sumX = 0;
+  let sumY = 0;
+  let cnt = 0;
+  for (const s of strokes) {
+    for (const [x, y] of s) {
+      sumX += x;
+      sumY += y;
+      cnt += 1;
+    }
+  }
+  if (cnt === 0) return strokes;
+  const cx = sumX / cnt;
+  const cy = sumY / cnt;
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  return strokes.map((s) =>
+    s.map(([x, y]) => {
+      const dx = x - cx;
+      const dy = y - cy;
+      return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+    })
+  );
+}
+
 function resampleOrientedPolyline(pts, step) {
   if (!pts || pts.length < 2) return [];
   const raw = [pts[0]];
@@ -58,16 +87,16 @@ function resampleOrientedPolyline(pts, step) {
 
   const oriented = [];
   for (let i = 0; i < raw.length; i += 1) {
-    const pPrev = raw[Math.max(0, i - 1)];
-    const pNext = raw[Math.min(raw.length - 1, i + 1)];
+    const pPrev = raw[Math.max(0, i - 2)];
+    const pNext = raw[Math.min(raw.length - 1, i + 2)];
     const dx = pNext[0] - pPrev[0];
     const dy = pNext[1] - pPrev[1];
-    let ang = Math.atan2(dy, dx); // [-PI, PI]
-    if (ang < 0) ang += Math.PI; // [0, PI)
+    let ang = Math.atan2(dy, dx);
+    if (ang < 0) ang += Math.PI;
     if (ang >= Math.PI) ang -= Math.PI;
-    // 4 orientation bins centered at 0 (H), PI/4 (\), PI/2 (V), 3PI/4 (/)
+    const binFloat = (ang / Math.PI) * 4;
     const bin = Math.floor(((ang + Math.PI / 8) % Math.PI) / (Math.PI / 4));
-    oriented.push({ x: raw[i][0], y: raw[i][1], ang, bin });
+    oriented.push({ x: raw[i][0], y: raw[i][1], ang, bin, binFloat });
   }
   return oriented;
 }
@@ -95,18 +124,28 @@ function computeBounds(strokes) {
   return { minX, minY, maxX, maxY, w, h, empty: false };
 }
 
+/**
+ * Normalize strokes into the 64x64 grid (position & size invariant, with gentle
+ * aspect-ratio softening so slightly wide/tall handwriting aligns smoothly).
+ */
 function normalizeStrokesOriented(strokes) {
   const b = computeBounds(strokes);
   if (b.empty) return { points: [], bounds: b, aspect: 1 };
-  const scale = NORM_SPAN / Math.max(b.w, b.h);
-  const offsetX = (GRID_SIZE - b.w * scale) / 2;
-  const offsetY = (GRID_SIZE - b.h * scale) / 2;
+
+  const uniformScale = NORM_SPAN / Math.max(b.w, b.h);
+  const scaleX = Math.min(NORM_SPAN / b.w, uniformScale * 1.45);
+  const scaleY = Math.min(NORM_SPAN / b.h, uniformScale * 1.45);
+  const effScaleX = 0.45 * uniformScale + 0.55 * scaleX;
+  const effScaleY = 0.45 * uniformScale + 0.55 * scaleY;
+
+  const offsetX = (GRID_SIZE - b.w * effScaleX) / 2;
+  const offsetY = (GRID_SIZE - b.h * effScaleY) / 2;
 
   const points = [];
   for (const s of strokes) {
     const mapped = s.map(([x, y]) => [
-      (x - b.minX) * scale + offsetX,
-      (y - b.minY) * scale + offsetY,
+      (x - b.minX) * effScaleX + offsetX,
+      (y - b.minY) * effScaleY + offsetY,
     ]);
     const resampled = resampleOrientedPolyline(mapped, 2.0);
     for (const p of resampled) points.push(p);
@@ -115,8 +154,55 @@ function normalizeStrokesOriented(strokes) {
 }
 
 /**
- * Rasterize oriented points into 4 directional binary masks (radius r).
+ * Compute L2-normalized 64-dim soft bilinear spatial-directional HOG vector.
  */
+function computeUnitHogVector(points) {
+  const vec = new Float64Array(HOG_DIM);
+  const cellSize = GRID_SIZE / HOG_CELLS;
+
+  for (const p of points) {
+    const gx = p.x / cellSize - 0.5;
+    const gy = p.y / cellSize - 0.5;
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const fx = gx - x0;
+    const fy = gy - y0;
+
+    const b0 = Math.floor(p.binFloat) % 4;
+    const b1 = (b0 + 1) % 4;
+    const fb = p.binFloat - Math.floor(p.binFloat);
+    const wb0 = 1 - fb;
+    const wb1 = fb;
+
+    for (let dy = 0; dy <= 1; dy += 1) {
+      const cy = Math.max(0, Math.min(HOG_CELLS - 1, y0 + dy));
+      const wy = dy === 0 ? 1 - fy : fy;
+      for (let dx = 0; dx <= 1; dx += 1) {
+        const cx = Math.max(0, Math.min(HOG_CELLS - 1, x0 + dx));
+        const wx = dx === 0 ? 1 - fx : fx;
+        const w = wx * wy;
+        const base = (cy * HOG_CELLS + cx) * 4;
+        vec[base + b0] += w * wb0;
+        vec[base + b1] += w * wb1;
+      }
+    }
+  }
+
+  let mag2 = 0;
+  for (let i = 0; i < HOG_DIM; i += 1) mag2 += vec[i] * vec[i];
+  if (mag2 > 0) {
+    const inv = 1 / Math.sqrt(mag2);
+    for (let i = 0; i < HOG_DIM; i += 1) vec[i] *= inv;
+  }
+  return vec;
+}
+
+function dotUnit(a, b) {
+  let d = 0;
+  for (let i = 0; i < a.length; i += 1) d += a[i] * b[i];
+  return d;
+}
+
 function rasterizeDirectionalMasks(points, radius) {
   const masks = [
     new Uint8Array(GRID_SIZE * GRID_SIZE),
@@ -148,10 +234,6 @@ function rasterizeDirectionalMasks(points, radius) {
   return masks;
 }
 
-/**
- * Fraction of `srcPoints` that match the SAME orientation channel in `targetMasks`
- * (or 0.25 partial credit for adjacent 45° diagonal channel to forgive slight hand slant).
- */
 function orientedHitRatio(srcPoints, targetMasks) {
   if (!srcPoints.length) return 0;
   let scoreSum = 0;
@@ -165,51 +247,97 @@ function orientedHitRatio(srcPoints, targetMasks) {
       const prevBin = (p.bin + 3) % 4;
       const nextBin = (p.bin + 1) % 4;
       if (targetMasks[prevBin][idx] || targetMasks[nextBin][idx]) {
-        scoreSum += 0.25;
+        scoreSum += 0.4;
       }
     }
   }
   return scoreSum / srcPoints.length;
 }
 
-/**
- * 4x4 spatial cells x 4 orientation bins = 64-dim directional fingerprint cosine similarity.
- * Uses soft bilinear spatial contribution across neighboring cells for shift tolerance.
- */
-function computeDirectionalGridCosine(ptsA, ptsB, cells = 4) {
-  const dim = cells * cells * 4;
-  const vecA = new Float64Array(dim);
-  const vecB = new Float64Array(dim);
-  const cellSize = GRID_SIZE / cells;
-
-  const accumulate = (pts, vec) => {
-    for (const p of pts) {
-      const cx = Math.max(0, Math.min(cells - 1, Math.floor(p.x / cellSize)));
-      const cy = Math.max(0, Math.min(cells - 1, Math.floor(p.y / cellSize)));
-      vec[(cy * cells + cx) * 4 + p.bin] += 1;
-    }
-  };
-  accumulate(ptsA, vecA);
-  accumulate(ptsB, vecB);
-
-  let dot = 0;
-  let magA = 0;
-  let magB = 0;
-  for (let i = 0; i < dim; i += 1) {
-    dot += vecA[i] * vecB[i];
-    magA += vecA[i] * vecA[i];
-    magB += vecB[i] * vecB[i];
+// Lazy cache of 64-dim reference HOG vectors across dictionary for fast 1-vs-all ranking
+const cachedDictCache = new WeakMap();
+function getDictHogIndex(allHanziDict) {
+  if (!allHanziDict) return null;
+  if (cachedDictCache.has(allHanziDict)) return cachedDictCache.get(allHanziDict);
+  const entries = [];
+  for (const [ch, data] of Object.entries(allHanziDict)) {
+    const strokes = getRefMediansScreen(data);
+    if (!strokes.length) continue;
+    const norm = normalizeStrokesOriented(strokes);
+    entries.push({
+      char: ch,
+      strokeCount: strokes.length,
+      hogVec: computeUnitHogVector(norm.points),
+    });
   }
-  if (magA === 0 || magB === 0) return 0;
-  return dot / (Math.sqrt(magA) * Math.sqrt(magB));
+  cachedDictCache.set(allHanziDict, entries);
+  return entries;
+}
+
+function scoreCandidate(candidateStrokes, refNorm, refHogVec, refTight, refWide) {
+  const userNorm = normalizeStrokesOriented(candidateStrokes);
+  if (userNorm.points.length < 5) {
+    return {
+      orientedF1: 0,
+      hogSim: 0,
+      recall: 0,
+      precision: 0,
+      aspectFactor: 0,
+      rawQuality: 0,
+      userHogVec: null,
+    };
+  }
+
+  const userTight = rasterizeDirectionalMasks(userNorm.points, 3.4);
+  const userWide = rasterizeDirectionalMasks(userNorm.points, 5.2);
+
+  const recallTight = orientedHitRatio(refNorm.points, userTight);
+  const precTight = orientedHitRatio(userNorm.points, refTight);
+  const recallWide = orientedHitRatio(refNorm.points, userWide);
+  const precWide = orientedHitRatio(userNorm.points, refWide);
+
+  const recall = 0.5 * recallTight + 0.5 * recallWide;
+  const precision = 0.5 * precTight + 0.5 * precWide;
+  const orientedF1 = recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0;
+
+  const userHogVec = computeUnitHogVector(userNorm.points);
+  const hogSim = dotUnit(userHogVec, refHogVec);
+
+  const ratioDiff = Math.max(userNorm.aspect / refNorm.aspect, refNorm.aspect / userNorm.aspect);
+  const aspectFactor = ratioDiff <= 2.1 ? 1 : Math.max(0.72, 1 - (ratioDiff - 2.1) * 0.16);
+
+  const inkRatio = userNorm.points.length / Math.max(1, refNorm.points.length);
+  let inkFactor = 1;
+  if (inkRatio > 1.75) {
+    inkFactor = Math.max(0.4, 1 - (inkRatio - 1.75) * 0.45);
+  } else if (inkRatio < 0.48) {
+    inkFactor = Math.max(0.45, inkRatio / 0.48);
+  }
+
+  const rawQuality = (0.5 * orientedF1 + 0.5 * hogSim) * inkFactor;
+  return { orientedF1, hogSim, recall, precision, aspectFactor, inkRatio, rawQuality, userHogVec };
 }
 
 /**
  * Evaluate a completed freehand drawing against MakeMeAHanzi charData.
- * Returns { score (0..100), passed (boolean), feedbackZh, metrics }.
+ * Optionally accepts `allHanziDict` (ALL_HANZI_DATA) and `targetChar` for 1-vs-all
+ * character discrimination so messy/tilted RIGHT characters pass comfortably while
+ * DIFFERENT characters are reliably caught!
+ *
+ * Returns { score (100 or 0), passed (boolean), feedbackZh, metrics }.
  */
-export function evaluateFreehandHanzi(userStrokes, charData) {
-  const validUserStrokes = (userStrokes || []).filter((s) => s && s.length >= 2);
+export function evaluateFreehandHanzi(userStrokes, charData, allHanziDict = null, targetChar = null) {
+  // Ignore tiny accidental 1-pixel stray taps (< 4px total length) if there are real strokes
+  const nonEmpty = (userStrokes || []).filter((s) => s && s.length >= 2);
+  const realStrokes = nonEmpty.filter((s) => {
+    let len = 0;
+    for (let i = 1; i < s.length; i += 1) {
+      len += Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]);
+    }
+    return len >= 4;
+  });
+  const validUserStrokes = realStrokes.length > 0 ? realStrokes : nonEmpty;
+
   if (validUserStrokes.length === 0) {
     return {
       score: 0,
@@ -222,76 +350,116 @@ export function evaluateFreehandHanzi(userStrokes, charData) {
   const refStrokes = getRefMediansScreen(charData);
   if (refStrokes.length === 0) {
     return {
-      score: 85,
+      score: 100,
       passed: true,
       feedbackZh: '已提交书写！',
       metrics: { recall: 100, precision: 100, hogSim: 100, userStrokes: validUserStrokes.length, refStrokes: 0 },
     };
   }
 
-  const userNorm = normalizeStrokesOriented(validUserStrokes);
   const refNorm = normalizeStrokesOriented(refStrokes);
+  const refHogVec = computeUnitHogVector(refNorm.points);
+  const refTight = rasterizeDirectionalMasks(refNorm.points, 3.4);
+  const refWide = rasterizeDirectionalMasks(refNorm.points, 5.2);
 
-  if (userNorm.points.length < 5) {
-    return {
-      score: 10,
-      passed: false,
-      feedbackZh: '笔画太少啦，请把整个汉字完整写出来再提交！',
-      metrics: { recall: 0, precision: 0, hogSim: 0, userStrokes: validUserStrokes.length, refStrokes: refStrokes.length },
-    };
+  // Test multiple tilt angles (-20° to +20°) and take the best alignment
+  let best = null;
+  for (const deg of TILT_ANGLES_DEG) {
+    const rotated = rotateStrokes(validUserStrokes, (deg * Math.PI) / 180);
+    const res = scoreCandidate(rotated, refNorm, refHogVec, refTight, refWide);
+    if (!best || res.rawQuality * res.aspectFactor > best.rawQuality * best.aspectFactor) {
+      best = res;
+    }
   }
 
-  // Oriented multi-scale masks: tight 3.0px + medium 5.0px
-  const userTight = rasterizeDirectionalMasks(userNorm.points, 3.0);
-  const refTight = rasterizeDirectionalMasks(refNorm.points, 3.0);
-  const userMed = rasterizeDirectionalMasks(userNorm.points, 5.0);
-  const refMed = rasterizeDirectionalMasks(refNorm.points, 5.0);
+  const { orientedF1, hogSim, recall, precision, aspectFactor, inkRatio, rawQuality, userHogVec } = best;
 
-  const recallTight = orientedHitRatio(refNorm.points, userTight);
-  const precTight = orientedHitRatio(userNorm.points, refTight);
-  const recallMed = orientedHitRatio(refNorm.points, userMed);
-  const precMed = orientedHitRatio(userNorm.points, refMed);
-
-  const recall = 0.4 * recallTight + 0.6 * recallMed;
-  const precision = 0.4 * precTight + 0.6 * precMed;
-  const orientedF1 = recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0;
-
-  // 64-dim spatial-directional fingerprint (4x4x4 HOG)
-  const hogSim = computeDirectionalGridCosine(userNorm.points, refNorm.points, 4);
-
-  // Aspect ratio compatibility
-  const ratioDiff = Math.max(userNorm.aspect / refNorm.aspect, refNorm.aspect / userNorm.aspect);
-  const aspectFactor = ratioDiff <= 1.55 ? 1 : Math.max(0.6, 1 - (ratioDiff - 1.55) * 0.25);
-
-  // Stroke count consistency (forgiving of natural ±1..2 strokes when kids merge corners or lift pen)
+  // Forgiving stroke-count tolerance (kids frequently combine corners in 口/日/月/目 or split hooks)
   const uCount = validUserStrokes.length;
   const rCount = refStrokes.length;
   const diff = Math.abs(uCount - rCount);
-  const allowedDiff = Math.max(1, Math.round(rCount * 0.25));
+  const allowedDiff = Math.max(2, Math.round(rCount * 0.45));
   let strokeFactor = 1;
   if (diff > allowedDiff) {
     const excess = diff - allowedDiff;
-    strokeFactor = Math.max(0.4, 1 - excess / Math.max(4, rCount * 0.8));
+    strokeFactor = Math.max(0.55, 1 - excess / Math.max(5, rCount * 1.1));
   }
-  if (rCount >= 5 && uCount < Math.ceil(rCount * 0.45)) {
-    strokeFactor = Math.min(strokeFactor, 0.5);
+  const tooFewStrokes = rCount >= 3 && uCount < Math.max(2, Math.floor(rCount * 0.42));
+  if (tooFewStrokes) {
+    strokeFactor = Math.min(strokeFactor, 0.45);
+  }
+  const excessiveScribble = inkRatio > 2.05;
+
+  // 1-vs-all competitive check against all known characters (if dictionary supplied):
+  // If another character clearly beats the target by a wide margin (e.g. user wrote 装 instead of 晨),
+  // we catch it as a wrong character even while keeping the bar super forgiving for messy/tilted right chars!
+  let bestOtherSim = 0;
+  let bestOtherChar = null;
+  let targetRank = 1;
+  if (allHanziDict && userHogVec) {
+    const dictIndex = getDictHogIndex(allHanziDict);
+    if (dictIndex) {
+      for (const entry of dictIndex) {
+        if (targetChar && entry.char === targetChar) continue;
+        // Skip characters with wildly incompatible stroke count
+        if (Math.abs(entry.strokeCount - uCount) > Math.max(5, uCount * 0.8)) continue;
+        const s = dotUnit(userHogVec, entry.hogVec);
+        if (s > hogSim) targetRank += 1;
+        if (s > bestOtherSim) {
+          bestOtherSim = s;
+          bestOtherChar = entry.char;
+        }
+      }
+    }
   }
 
-  // Combined quality (orientedF1 + 64-dim HOG cosine)
-  const rawQuality = 0.55 * orientedF1 + 0.45 * hogSim;
-  // Map empirical range: wrong chars ~0.35-0.73, messy kid writing ~0.82-0.93, neat writing ~0.94-1.0
-  const scaled = Math.max(0, Math.min(1, (rawQuality - 0.28) / 0.64));
-  const rawScore = scaled * aspectFactor * (0.35 + 0.65 * strokeFactor) * 100;
-  const matchConfidence = Math.max(0, Math.min(100, Math.round(rawScore)));
-  const passed = matchConfidence >= 75 && orientedF1 >= 0.74 && hogSim >= 0.78;
+  const marginBehindBestOther = bestOtherSim - hogSim;
+  const looksLikeAnotherChar =
+    Boolean(allHanziDict) &&
+    bestOtherSim >= 0.72 &&
+    marginBehindBestOther > 0.065;
+
+  const combined = rawQuality * aspectFactor * (0.45 + 0.55 * strokeFactor);
+
+  // If the target character is literally the #1 closest match across all 250 Grade 3
+  // characters, allow an even more forgiving threshold for messy/merged mouse or finger strokes.
+  const isTopMatchPass =
+    Boolean(allHanziDict) &&
+    targetRank === 1 &&
+    hogSim >= 0.62 &&
+    combined >= 0.52 &&
+    orientedF1 >= 0.46 &&
+    recall >= 0.44 &&
+    precision >= 0.44;
+
+  // Relaxed, kid-friendly pass rule:
+  //  - Forgives tilt (±20°), lower-bottom placement, small size, wide/tall stretch, and messy mouse/finger writing
+  //  - Rejects clearly wrong characters (via 1-vs-all ranking), half-written characters, and scribbles
+  const standardPass =
+    combined >= 0.58 &&
+    orientedF1 >= 0.52 &&
+    hogSim >= 0.62 &&
+    recall >= 0.50 &&
+    precision >= 0.48;
+
+  const passed =
+    !tooFewStrokes &&
+    !excessiveScribble &&
+    !looksLikeAnotherChar &&
+    (standardPass || isTopMatchPass);
+
   const score = passed ? 100 : 0;
 
   let feedbackZh = '';
   if (passed) {
     feedbackZh = '字形正确！可以对照浅绿色的标准字形看看哪里能写得更漂亮。';
-  } else if (rCount >= 5 && uCount < Math.ceil(rCount * 0.55)) {
-    feedbackZh = `笔画或偏旁好像少了（标准字共 ${rCount} 画），对照浅绿色标准字再写一遍吧！`;
-  } else if (hogSim < 0.62 || precision < 0.55) {
+  } else if (tooFewStrokes) {
+    feedbackZh = `笔画好像写少了（标准字共 ${rCount} 画），对照浅绿色标准字再写一遍吧！`;
+  } else if (excessiveScribble) {
+    feedbackZh = '笔画看起来有些乱，对照浅绿色标准字工整再写一遍吧！';
+  } else if (looksLikeAnotherChar) {
+    feedbackZh = '看起来像另一个字哦，对照浅绿色标准字检查一下再写一遍！';
+  } else if (hogSim < 0.60 || precision < 0.48) {
     feedbackZh = '和标准字形不太一样，对照浅绿色标准字再写一遍试试！';
   } else {
     feedbackZh = '字形有点偏差，对照浅绿色标准字检查一下再重写！';
@@ -306,6 +474,9 @@ export function evaluateFreehandHanzi(userStrokes, charData) {
       precision: Math.round(precision * 100),
       hogSim: Math.round(hogSim * 100),
       orientedF1: Math.round(orientedF1 * 100),
+      combined: Math.round(combined * 100),
+      targetRank,
+      bestOtherChar,
       userStrokes: uCount,
       refStrokes: rCount,
     },

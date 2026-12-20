@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Check, RotateCcw, Undo2, CheckCircle2 } from 'lucide-react';
 import { evaluateFreehandHanzi } from '../utils/hanziCompare';
+import { ALL_HANZI_DATA } from '../data/hanziRegistry';
 
 /**
  * Draw crisp Tianzige (田字格) guides, optional MakeMeAHanzi reference overlay,
@@ -203,7 +204,7 @@ export default function FreehandDictationPad({
   };
 
   const handleSubmitCheck = () => {
-    const res = evaluateFreehandHanzi(strokesRef.current, charData);
+    const res = evaluateFreehandHanzi(strokesRef.current, charData, ALL_HANZI_DATA, char);
     setResult(res);
     setShowOverlay(true);
     onEvaluated?.(res);
