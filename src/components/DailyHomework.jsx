@@ -119,6 +119,17 @@ function loadTodayDraftFromStorage(todayKey) {
   }
 }
 
+function normalizeTaskVariants(raw, fallback = 0) {
+  const f = typeof fallback === 'number' ? fallback : 0;
+  return {
+    t1: typeof raw?.t1 === 'number' ? raw.t1 : f,
+    t2: typeof raw?.t2 === 'number' ? raw.t2 : f,
+    t3: typeof raw?.t3 === 'number' ? raw.t3 : f,
+    t4: typeof raw?.t4 === 'number' ? raw.t4 : f,
+    t5: typeof raw?.t5 === 'number' ? raw.t5 : f,
+  };
+}
+
 function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) {
   const storageDraft = loadTodayDraftFromStorage(todayKey);
   const validPropDraft = propDraft && propDraft.dateKey === todayKey ? propDraft : null;
@@ -137,6 +148,7 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
   // Case A: We have a draft with real progress for today
   if (draft && hasAnyDraftWork(draft)) {
     const variant = typeof draft.variant === 'number' ? draft.variant : 0;
+    const taskVariants = normalizeTaskVariants(draft.taskVariants, variant);
     const savedIds = (draft.selectedLessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
     const recScores = mergeRecordScoresForSet(dailyRecords, todayKey, variant);
     const importedScores = { t1: null, t2: null, t3: null, t4: null, t5: null };
@@ -144,11 +156,14 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
       const fromDraft = draft.importedScores?.[k];
       const fromRec = recScores[k];
       if (fromDraft !== null && fromDraft !== undefined) importedScores[k] = fromDraft;
-      else if (fromRec !== null && fromRec !== undefined) importedScores[k] = fromRec;
+      else if (fromRec !== null && fromRec !== undefined && taskVariants[k] === variant) {
+        importedScores[k] = fromRec;
+      }
     }
     return {
       selectedLessonIds: savedIds.length > 0 ? savedIds : detectLearnedLessonIds(progressByLesson),
       variant,
+      taskVariants,
       activeTask: draft.activeTask || 't1',
       t1Ans: draft.t1Ans || {},
       t2Ans: draft.t2Ans || {},
@@ -167,6 +182,7 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
   if (latestTodayRecord) {
     const variant = typeof latestTodayRecord.variant === 'number' ? latestTodayRecord.variant : 0;
     const snap = latestTodayRecord.draftSnapshot || null;
+    const taskVariants = normalizeTaskVariants(snap?.taskVariants, variant);
     const recIds = (snap?.selectedLessonIds || latestTodayRecord.lessonIds || []).filter((id) =>
       Boolean(LESSONS_BY_ID[id])
     );
@@ -174,6 +190,7 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
     return {
       selectedLessonIds: recIds.length > 0 ? recIds : detectLearnedLessonIds(progressByLesson),
       variant,
+      taskVariants,
       activeTask: snap?.activeTask || firstUnfinishedTask(mergedScores),
       t1Ans: snap?.t1Ans || {},
       t2Ans: snap?.t2Ans || {},
@@ -192,9 +209,11 @@ function bootDailyHomework(todayKey, propDraft, dailyRecords, progressByLesson) 
   const learnedNow = detectLearnedLessonIds(progressByLesson);
   const draftIds = (draft?.selectedLessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
   const mergedScopeIds = Array.from(new Set([...draftIds, ...learnedNow]));
+  const initVar = typeof draft?.variant === 'number' ? draft.variant : 0;
   return {
     selectedLessonIds: mergedScopeIds.length > 0 ? mergedScopeIds : learnedNow,
-    variant: typeof draft?.variant === 'number' ? draft.variant : 0,
+    variant: initVar,
+    taskVariants: normalizeTaskVariants(draft?.taskVariants, initVar),
     activeTask: draft?.activeTask || 't1',
     t1Ans: {},
     t2Ans: {},
@@ -237,12 +256,13 @@ export default function DailyHomework({
   // Learned lessons selection (restores today's draft/record if present, else defaults to learned lessons or Lesson 1)
   const [selectedLessonIds, setSelectedLessonIds] = useState(() => initialBoot.selectedLessonIds);
   const [variant, setVariant] = useState(() => initialBoot.variant);
+  const [taskVariants, setTaskVariants] = useState(() => initialBoot.taskVariants);
   const [scopeExpanded, setScopeExpanded] = useState(false);
   const [savedToast, setSavedToast] = useState(() =>
     initialBoot.restoredFromRecord ? '✓ 已自动恢复今日未完成的作业进度！' : ''
   );
 
-  // Snapshot savedWords on mount/reshuffle so auto-adding missed words mid-homework never reshuffles current questions!
+  // Snapshot savedWords on mount/scope change so auto-adding missed words mid-homework never reshuffles current questions!
   const [notebookSnapshot, setNotebookSnapshot] = useState(() => savedWords || []);
 
   // Scores restored from today's previously saved record (e.g. from older build before draft answers existed)
@@ -257,8 +277,9 @@ export default function DailyHomework({
         savedWords: notebookSnapshot,
         dateKey: todayKey,
         variant,
+        taskVariants,
       }),
-    [selectedLessonIds, notebookSnapshot, todayKey, variant]
+    [selectedLessonIds, notebookSnapshot, todayKey, variant, taskVariants]
   );
 
   // --- Task 1, 2, 3 answer states: { [itemId]: { picked, solved, firstRight } } ---
@@ -292,6 +313,7 @@ export default function DailyHomework({
       dateKey: todayKey,
       selectedLessonIds,
       variant,
+      taskVariants,
       activeTask,
       t1Ans,
       t2Ans,
@@ -314,6 +336,7 @@ export default function DailyHomework({
     todayKey,
     selectedLessonIds,
     variant,
+    taskVariants,
     activeTask,
     t1Ans,
     t2Ans,
@@ -799,6 +822,7 @@ export default function DailyHomework({
         dateKey: todayKey,
         selectedLessonIds,
         variant,
+        taskVariants,
         activeTask,
         t1Ans,
         t2Ans,
@@ -814,6 +838,7 @@ export default function DailyHomework({
   }, [
     todayKey,
     variant,
+    taskVariants,
     hw.lessonIds,
     hw.lessonNames,
     completedCount,
@@ -843,7 +868,7 @@ export default function DailyHomework({
     if (sig === lastAutoSavedSigRef.current) return;
     lastAutoSavedSigRef.current = sig;
     onSaveDailyRecord(buildTodayRecord());
-    setSavedToast(`✓ 已自动保存进度（${completedCount}/5 项 · 均分 ${overallScore} 分）`);
+    setSavedToast(`✓ 已自动保存进度（${completedCount}/5 项 · 综合 ${overallScore} 分）`);
   }, [
     todayKey,
     variant,
@@ -870,11 +895,14 @@ export default function DailyHomework({
       const exists = prev.includes(lessonId);
       if (exists && prev.length === 1) return prev; // Always keep at least 1 lesson
       const next = exists ? prev.filter((id) => id !== lessonId) : [...prev, lessonId];
+      const nextTaskVars = normalizeTaskVariants(null, variant);
+      setTaskVariants(nextTaskVars);
       const nextHw = generateDailyHomework({
         lessonIds: next,
         savedWords: savedWords || [],
         dateKey: todayKey,
         variant,
+        taskVariants: nextTaskVars,
       });
       resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
       return next;
@@ -894,11 +922,14 @@ export default function DailyHomework({
       } else {
         next = Array.from(new Set([...prev, ...unitIds]));
       }
+      const nextTaskVars = normalizeTaskVariants(null, variant);
+      setTaskVariants(nextTaskVars);
       const nextHw = generateDailyHomework({
         lessonIds: next,
         savedWords: savedWords || [],
         dateKey: todayKey,
         variant,
+        taskVariants: nextTaskVars,
       });
       resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
       return next;
@@ -909,11 +940,14 @@ export default function DailyHomework({
     const next = Array.from(new Set([...selectedLessonIds, ...learnedIdsNow]));
     setNotebookSnapshot(savedWords || []);
     setSelectedLessonIds(next);
+    const nextTaskVars = normalizeTaskVariants(null, variant);
+    setTaskVariants(nextTaskVars);
     const nextHw = generateDailyHomework({
       lessonIds: next,
       savedWords: savedWords || [],
       dateKey: todayKey,
       variant,
+      taskVariants: nextTaskVars,
     });
     resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
   };
@@ -922,33 +956,70 @@ export default function DailyHomework({
     const next = [...READY_LESSON_IDS];
     setNotebookSnapshot(savedWords || []);
     setSelectedLessonIds(next);
+    const nextTaskVars = normalizeTaskVariants(null, variant);
+    setTaskVariants(nextTaskVars);
     const nextHw = generateDailyHomework({
       lessonIds: next,
       savedWords: savedWords || [],
       dateKey: todayKey,
       variant,
+      taskVariants: nextTaskVars,
     });
     resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
   };
 
-  const handleReshuffle = () => {
-    const nextVariant = variant + 1;
-    setNotebookSnapshot(savedWords || []);
-    setVariant(nextVariant);
-    const nextHw = generateDailyHomework({
-      lessonIds: selectedLessonIds,
-      savedWords: savedWords || [],
-      dateKey: todayKey,
-      variant: nextVariant,
-    });
-    resetHomeworkState(nextHw.task5List?.[0]?.limitSeconds);
+  // Reshuffle ONLY the specified section (t1..t5), preserving all other 4 sections' questions, answers, and scores!
+  const handleReshuffleTask = (taskId) => {
+    const meta = TASK_META.find((m) => m.id === taskId) || TASK_META[0];
+    stopSpeaking();
+    const nextTaskVars = {
+      ...taskVariants,
+      [taskId]: (taskVariants[taskId] ?? variant) + 1,
+    };
+    setTaskVariants(nextTaskVars);
+    setImportedScores((prev) => ({ ...prev, [taskId]: null }));
+    lastAutoSavedSigRef.current = '';
+
+    if (taskId === 't1') {
+      setT1Ans({});
+    } else if (taskId === 't2') {
+      setT2Ans({});
+    } else if (taskId === 't3') {
+      setT3Ans({});
+    } else if (taskId === 't4') {
+      setT4Idx(0);
+      setT4Scores({});
+      setT4Skipped({});
+    } else if (taskId === 't5') {
+      stopT5Hardware();
+      const nextHw = generateDailyHomework({
+        lessonIds: selectedLessonIds,
+        savedWords: notebookSnapshot,
+        dateKey: todayKey,
+        variant,
+        taskVariants: nextTaskVars,
+      });
+      setT5Idx(0);
+      setT5Running(false);
+      setT5SecondsLeft(nextHw.task5List?.[0]?.limitSeconds || 60);
+      setT5MicStatus('idle');
+      setT5Transcript('');
+      setT5CharMarks({});
+      setT5SentResets({});
+      setT5Results({});
+      t5LatestTranscriptRef.current = '';
+      t5LatestMarksRef.current = {};
+      t5LatestResetsRef.current = {};
+    }
+    setActiveTask(taskId);
+    setSavedToast(`✓ 已为「任务 ${meta.num} · ${meta.title}」换了一套新题，其他 4 关成绩已保留！`);
   };
 
   const handleSaveTodayRecord = () => {
     if (completedCount === 0) return;
     lastAutoSavedSigRef.current = `${todayKey}|v${variant}|${t1Score}|${t2Score}|${t3Score}|${t4Score}|${t5Score}`;
     onSaveDailyRecord(buildTodayRecord());
-    setSavedToast(`✓ 今日成绩已保存到打卡记录（${completedCount}/5 项 · 均分 ${overallScore} 分）！`);
+    setSavedToast(`✓ 今日成绩已保存到打卡记录（${completedCount}/5 项 · 综合 ${overallScore} 分）！`);
   };
 
   const handleResumeRecord = (rec) => {
@@ -956,6 +1027,7 @@ export default function DailyHomework({
     stopT5Hardware();
     const snap = rec.draftSnapshot || null;
     const nextVariant = typeof rec.variant === 'number' ? rec.variant : 0;
+    const nextTaskVars = normalizeTaskVariants(snap?.taskVariants, nextVariant);
     const recIds = (snap?.selectedLessonIds || rec.lessonIds || []).filter((id) =>
       Boolean(LESSONS_BY_ID[id])
     );
@@ -971,6 +1043,7 @@ export default function DailyHomework({
     lastAutoSavedSigRef.current = '';
     setSelectedLessonIds(nextIds);
     setVariant(nextVariant);
+    setTaskVariants(nextTaskVars);
     setT1Ans(snap?.t1Ans || {});
     setT2Ans(snap?.t2Ans || {});
     setT3Ans(snap?.t3Ans || {});
@@ -1201,14 +1274,20 @@ export default function DailyHomework({
                 )}
               </div>
 
-              <button
-                id="daily-reshuffle-btn"
-                className="btn-secondary"
-                style={{ padding: '6px 13px', fontSize: 12.5 }}
-                onClick={handleReshuffle}
-              >
-                <Shuffle size={14} /> 换一套新题
-              </button>
+              {(() => {
+                const activeMeta = TASK_META.find((m) => m.id === activeTask) || TASK_META[0];
+                return (
+                  <button
+                    id="daily-reshuffle-btn"
+                    className="btn-secondary"
+                    style={{ padding: '6px 13px', fontSize: 12.5 }}
+                    onClick={() => handleReshuffleTask(activeTask)}
+                    title={`只更换「任务 ${activeMeta.num} · ${activeMeta.title}」的题目，其他 4 关的答题记录与成绩全部保留`}
+                  >
+                    <Shuffle size={14} /> 换一套「{activeMeta.short}」新题
+                  </button>
+                );
+              })()}
             </div>
 
             {scopeExpanded && (
@@ -1435,9 +1514,20 @@ export default function DailyHomework({
               {t1Score !== null && (
                 <div className="daily-next-footer">
                   <span>任务 1 完成！得分 <strong>{t1Score} / 100</strong></span>
-                  <button className="btn-primary" onClick={() => setActiveTask('t2')}>
-                    进入任务 2：词义小测验 <ArrowRight size={15} />
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {t1Score < 100 && (
+                      <button
+                        id="daily-t1-reshuffle-footer-btn"
+                        className="btn-secondary"
+                        onClick={() => handleReshuffleTask('t1')}
+                      >
+                        <Shuffle size={14} /> 换一套本关新题冲满分
+                      </button>
+                    )}
+                    <button className="btn-primary" onClick={() => setActiveTask('t2')}>
+                      进入任务 2：词义小测验 <ArrowRight size={15} />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1534,9 +1624,20 @@ export default function DailyHomework({
               {t2Score !== null && (
                 <div className="daily-next-footer">
                   <span>任务 2 完成！得分 <strong>{t2Score} / 100</strong></span>
-                  <button className="btn-primary" onClick={() => setActiveTask('t3')}>
-                    进入任务 3：趣味小游戏 <ArrowRight size={15} />
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {t2Score < 100 && (
+                      <button
+                        id="daily-t2-reshuffle-footer-btn"
+                        className="btn-secondary"
+                        onClick={() => handleReshuffleTask('t2')}
+                      >
+                        <Shuffle size={14} /> 换一套本关新题冲满分
+                      </button>
+                    )}
+                    <button className="btn-primary" onClick={() => setActiveTask('t3')}>
+                      进入任务 3：趣味小游戏 <ArrowRight size={15} />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1655,9 +1756,20 @@ export default function DailyHomework({
               {t3Score !== null && (
                 <div className="daily-next-footer">
                   <span>任务 3 完成！得分 <strong>{t3Score} / 100</strong></span>
-                  <button className="btn-primary" onClick={() => setActiveTask('t4')}>
-                    进入任务 4：田字格写字 <ArrowRight size={15} />
-                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {t3Score < 100 && (
+                      <button
+                        id="daily-t3-reshuffle-footer-btn"
+                        className="btn-secondary"
+                        onClick={() => handleReshuffleTask('t3')}
+                      >
+                        <Shuffle size={14} /> 换一套本关新题冲满分
+                      </button>
+                    )}
+                    <button className="btn-primary" onClick={() => setActiveTask('t4')}>
+                      进入任务 4：田字格写字 <ArrowRight size={15} />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

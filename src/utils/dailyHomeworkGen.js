@@ -127,15 +127,43 @@ function buildMaskPrompt(word, targetChar) {
  *  Task 4: Tianzige Dictation Spelling Test (10 chars — prioritizes 生词本 + mixed across classes)
  *  Task 5: Timed Reading Aloud (3 paragraphs/poems mixed across classes)
  */
+function shuffleChoiceOptions(q, rng) {
+  if (!q || !Array.isArray(q.options) || q.options.length === 0) return q;
+  // Object options: { id: 'a'|'b'|..., text: '...' } with q.answer matching id
+  if (typeof q.options[0] === 'object' && q.options[0] !== null && 'id' in q.options[0]) {
+    const letters = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const shuffled = shuffleWithRng(q.options, rng);
+    let nextAnswer = q.answer;
+    const remapped = shuffled.map((opt, idx) => {
+      const nextId = letters[idx] || opt.id;
+      if (opt.id === q.answer) nextAnswer = nextId;
+      return { ...opt, id: nextId };
+    });
+    return { ...q, options: remapped, answer: nextAnswer };
+  }
+  // String options (lookAlikes): q.answer is the literal string
+  return { ...q, options: shuffleWithRng(q.options, rng) };
+}
+
 export function generateDailyHomework({
   lessonIds,
   savedWords = [],
   dateKey = getTodayKey(),
   variant = 0,
+  taskVariants = null,
 }) {
   const validIds = (lessonIds || []).filter((id) => Boolean(LESSONS_BY_ID[id]));
   const activeIds = validIds.length > 0 ? validIds : [READY_LESSON_IDS[0]];
   const lessons = activeIds.map((id) => LESSONS_BY_ID[id]);
+
+  // Independent per-section variant counters so reshuffling ONE task leaves all other 4 tasks untouched!
+  const tv = {
+    t1: typeof taskVariants?.t1 === 'number' ? taskVariants.t1 : variant,
+    t2: typeof taskVariants?.t2 === 'number' ? taskVariants.t2 : variant,
+    t3: typeof taskVariants?.t3 === 'number' ? taskVariants.t3 : variant,
+    t4: typeof taskVariants?.t4 === 'number' ? taskVariants.t4 : variant,
+    t5: typeof taskVariants?.t5 === 'number' ? taskVariants.t5 : variant,
+  };
 
   // Extract normalized notebook words & Hanzi chars (most-missed / newest first)
   const sortedNotebook = [...(savedWords || [])].sort(
@@ -154,9 +182,13 @@ export function generateDailyHomework({
     }
   }
 
-  // Keep seed deterministic for today's lesson scope + variant
-  const seedStr = `${dateKey}|${activeIds.slice().sort().join(',')}|v${variant}`;
-  const rng = mulberry32(hashString(seedStr));
+  // Independent deterministic RNG per section
+  const baseSeed = `${dateKey}|${activeIds.slice().sort().join(',')}`;
+  const rngT1 = mulberry32(hashString(`${baseSeed}|t1|v${tv.t1}`));
+  const rngT2 = mulberry32(hashString(`${baseSeed}|t2|v${tv.t2}`));
+  const rngT3 = mulberry32(hashString(`${baseSeed}|t3|v${tv.t3}`));
+  const rngT4 = mulberry32(hashString(`${baseSeed}|t4|v${tv.t4}`));
+  const rngT5 = mulberry32(hashString(`${baseSeed}|t5|v${tv.t5}`));
 
   // Global lookup registries across all 27 lessons (for notebook character enrichment & fallback distractors)
   const globalNewCharByChar = new Map();
@@ -186,18 +218,21 @@ export function generateDailyHomework({
       fromNotebook: false,
     }))
   );
-  const t1NotebookCandidates = [];
+  const t1NotebookAll = [];
   for (const ch of notebookCharsOrdered) {
     const found = globalNewCharByChar.get(ch);
     if (found) {
-      t1NotebookCandidates.push({
+      t1NotebookAll.push({
         ...found,
         lessonLabel: `生词本 · ${found.lessonLabel}`,
         fromNotebook: true,
       });
     }
-    if (t1NotebookCandidates.length >= 4) break;
   }
+  const t1NotebookCandidates = (
+    tv.t1 > 0 ? shuffleWithRng(t1NotebookAll, rngT1) : t1NotebookAll
+  ).slice(0, 4);
+
   const t1Picked = [];
   const t1SeenChars = new Set();
   for (const item of t1NotebookCandidates) {
@@ -209,19 +244,18 @@ export function generateDailyHomework({
   const t1Rest = pickBalancedAcrossLessons(
     selectedNewChars.filter((c) => !t1SeenChars.has(c.char)),
     Math.max(0, 10 - t1Picked.length),
-    rng,
+    rngT1,
     (c) => c.char
   );
   for (const item of t1Rest) {
     t1SeenChars.add(item.char);
     t1Picked.push(item);
   }
-  // If only 1 short lesson was selected and total < 10, top up from global pool? Keep within selected lessons + notebook cleanly unless < 5
   if (t1Picked.length < 10) {
     const extraNew = pickBalancedAcrossLessons(
       globalCharPool.filter((c) => !t1SeenChars.has(c.char)),
       10 - t1Picked.length,
-      rng,
+      rngT1,
       (c) => c.char
     );
     for (const item of extraNew) {
@@ -230,10 +264,10 @@ export function generateDailyHomework({
     }
   }
 
-  const task1Items = t1Picked.slice(0, 10).map((item, idx) => {
+  const task1Items = shuffleWithRng(t1Picked.slice(0, 10), rngT1).map((item, idx) => {
     const distractors = shuffleWithRng(
       globalCharPool.filter((c) => c.char !== item.char && c.pinyin !== item.pinyin),
-      rng
+      rngT1
     ).slice(0, 3);
     const options = shuffleWithRng(
       [
@@ -244,10 +278,10 @@ export function generateDailyHomework({
           isCorrect: false,
         })),
       ],
-      rng
+      rngT1
     );
     return {
-      id: `t1-${idx}-${item.char}`,
+      id: `t1-v${tv.t1}-${idx}-${item.char}`,
       char: item.char,
       pinyin: item.pinyin,
       word: item.word,
@@ -263,27 +297,34 @@ export function generateDailyHomework({
   const allWordMeanings = lessons.flatMap((L) =>
     (L.challenges?.wordMeanings || []).map((wm) => ({
       ...wm,
-      id: `${L.id}-${wm.id}`,
+      id: `${L.id}-${wm.id}-v${tv.t2}`,
+      baseId: `${L.id}-${wm.id}`,
       lessonId: L.id,
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
       fromNotebook: notebookWordsSet.has(wm.word),
     }))
   );
-  const t2NotebookFirst = allWordMeanings.filter((q) => q.fromNotebook).slice(0, 3);
-  const t2Seen = new Set(t2NotebookFirst.map((q) => q.id));
+  const t2NotebookPool = allWordMeanings.filter((q) => q.fromNotebook);
+  const t2NotebookFirst = (
+    tv.t2 > 0 ? shuffleWithRng(t2NotebookPool, rngT2) : t2NotebookPool
+  ).slice(0, 3);
+  const t2Seen = new Set(t2NotebookFirst.map((q) => q.baseId));
   const t2Balanced = pickBalancedAcrossLessons(
-    allWordMeanings.filter((q) => !t2Seen.has(q.id)),
+    allWordMeanings.filter((q) => !t2Seen.has(q.baseId)),
     Math.max(0, 8 - t2NotebookFirst.length),
-    rng,
-    (q) => q.id
+    rngT2,
+    (q) => q.baseId
   );
-  const task2Items = [...t2NotebookFirst, ...t2Balanced].slice(0, 8);
+  const task2Items = shuffleWithRng([...t2NotebookFirst, ...t2Balanced].slice(0, 8), rngT2).map(
+    (q) => shuffleChoiceOptions(q, rngT2)
+  );
 
   // --- Task 3: Mixed Mini-Games (4 lookAlikes + 4 comprehension = 8 items, balanced across lessons) ---
   const allLookAlikes = lessons.flatMap((L) =>
     (L.challenges?.lookAlikes || []).map((q) => ({
       ...q,
-      id: `${L.id}-${q.id}`,
+      id: `${L.id}-${q.id}-v${tv.t3}`,
+      baseId: `${L.id}-${q.id}`,
       lessonId: L.id,
       kind: 'lookAlike',
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
@@ -292,14 +333,19 @@ export function generateDailyHomework({
   const allComps = lessons.flatMap((L) =>
     (L.challenges?.comprehension || []).map((q) => ({
       ...q,
-      id: `${L.id}-${q.id}`,
+      id: `${L.id}-${q.id}-v${tv.t3}`,
+      baseId: `${L.id}-${q.id}`,
       lessonId: L.id,
       kind: 'comprehension',
       lessonLabel: `第 ${L.lessonNumber} 课《${L.title}》`,
     }))
   );
-  const pickedLA = pickBalancedAcrossLessons(allLookAlikes, 4, rng, (q) => q.id);
-  const pickedComp = pickBalancedAcrossLessons(allComps, 4, rng, (q) => q.id);
+  const pickedLA = pickBalancedAcrossLessons(allLookAlikes, 4, rngT3, (q) => q.baseId).map((q) =>
+    shuffleChoiceOptions(q, rngT3)
+  );
+  const pickedComp = pickBalancedAcrossLessons(allComps, 4, rngT3, (q) => q.baseId).map((q) =>
+    shuffleChoiceOptions(q, rngT3)
+  );
   const task3Items = [...pickedLA, ...pickedComp];
 
   // --- Task 4: Tianzige Dictation Spelling Test (ALWAYS 10 chars; prioritizes 生词本 + mixed across classes) ---
@@ -307,7 +353,9 @@ export function generateDailyHomework({
   const t4Seen = new Set();
 
   // 1) Pull up to 5 writable characters from 我的生词本 (unknown character notebook) first!
-  for (const ch of notebookCharsOrdered) {
+  const t4NotebookChars =
+    tv.t4 > 0 ? shuffleWithRng(notebookCharsOrdered, rngT4) : notebookCharsOrdered;
+  for (const ch of t4NotebookChars) {
     if (t4Picked.length >= 5) break;
     const matchedWrite = globalWriteCharByChar.get(ch);
     if (matchedWrite && !t4Seen.has(ch)) {
@@ -336,7 +384,7 @@ export function generateDailyHomework({
   const t4Balanced = pickBalancedAcrossLessons(
     selectedWritingPool.filter((w) => !t4Seen.has(w.char)),
     Math.max(0, 10 - t4Picked.length),
-    rng,
+    rngT4,
     (w) => w.char
   );
   for (const item of t4Balanced) {
@@ -350,7 +398,7 @@ export function generateDailyHomework({
     const extras = pickBalancedAcrossLessons(
       globalWriteList,
       10 - t4Picked.length,
-      rng,
+      rngT4,
       (w) => w.char
     );
     for (const item of extras) {
@@ -358,14 +406,15 @@ export function generateDailyHomework({
       t4Picked.push({ ...item, fromNotebook: false });
     }
   }
-  const task4Items = shuffleWithRng(t4Picked.slice(0, 10), rng);
+  const task4Items = shuffleWithRng(t4Picked.slice(0, 10), rngT4);
 
   // --- Task 5: Timed Reading Aloud (3 paragraphs/poems mixed across classes!) ---
   const buildParaEntry = (L, p, pIdx) => {
     const text = p.sentences.map((s) => s.text).join('');
     const charCount = extractHanzi(text).length;
     return {
-      id: `${L.id}-${p.id || pIdx}`,
+      id: `${L.id}-${p.id || pIdx}-v${tv.t5}`,
+      baseId: `${L.id}-${p.id || pIdx}`,
       lessonId: L.id,
       lessonTitle: L.title,
       lessonNumber: L.lessonNumber,
@@ -392,12 +441,13 @@ export function generateDailyHomework({
       .filter((item) => item.charCount >= 10)
   );
   const sourceParaPool = longParaPool.length >= 3 ? longParaPool : allParaPool;
-  const task5List = pickBalancedAcrossLessons(sourceParaPool, 3, rng, (p) => p.id);
+  const task5List = pickBalancedAcrossLessons(sourceParaPool, 3, rngT5, (p) => p.baseId);
 
   return {
     id: `${dateKey}-v${variant}`,
     dateKey,
     variant,
+    taskVariants: tv,
     lessonIds: activeIds,
     lessonNames: lessons.map((L) => `第${L.lessonNumber}课《${L.title}》`),
     task1: task1Items,

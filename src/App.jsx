@@ -36,7 +36,7 @@ import {
 const MULTI_STORAGE_KEY = 'yuwen_studio_g3s1_multi_v1';
 const LEGACY_L1_KEY = 'yuwen_studio_g3s1_l1_v1';
 const DAILY_DRAFT_MIRROR_KEY = 'yuwen_studio_daily_draft_v1';
-export const APP_VERSION = 'v29';
+export const APP_VERSION = 'v30';
 
 function parseHashRoute() {
   try {
@@ -312,7 +312,12 @@ export default function App() {
       }
       for (const k of ['t1', 't2', 't3', 't4', 't5']) {
         const val = record?.scores?.[k];
-        if (val !== null && val !== undefined) mergedScores[k] = val;
+        if (val !== null && val !== undefined) {
+          mergedScores[k] =
+            mergedScores[k] !== null && mergedScores[k] !== undefined
+              ? Math.max(mergedScores[k], val)
+              : val;
+        }
       }
 
       const doneVals = Object.values(mergedScores).filter((v) => v !== null && v !== undefined);
